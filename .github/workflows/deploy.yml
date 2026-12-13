@@ -30,9 +30,9 @@ jobs:
       - name: Sync Frontend Files to techlavehicles.techla.lk
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.VEHICLES_FTP_SERVER }}
-          username: ${{ secrets.VEHICLES_FTP_USERNAME }}
-          password: ${{ secrets.VEHICLES_FTP_PASSWORD }}
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
           port: 21
           protocol: ftp
           timeout: 120000
@@ -66,9 +66,9 @@ jobs:
       - name: Sync Backend Files to techlavehiclesback.techla.lk
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.VEHICLES_FTP_SERVER }}
-          username: ${{ secrets.VEHICLES_FTP_BACKEND_USERNAME }}
-          password: ${{ secrets.VEHICLES_FTP_BACKEND_PASSWORD }}
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_BACKEND_USERNAME }}
+          password: ${{ secrets.FTP_BACKEND_PASSWORD }}
           port: 21
           protocol: ftp
           timeout: 300000
