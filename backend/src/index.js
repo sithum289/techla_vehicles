@@ -5,34 +5,42 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const zlib = require('zlib');
+const prisma = require('./db');
 
 const authRoutes = require('./routes/auth');
-const orderRoutes = require('./routes/orders');
-const productRoutes = require('./routes/products');
-const settingsRoutes = require('./routes/settings');
+const userRoutes = require('./routes/users');
+const dealerRoutes = require('./routes/dealers');
+const vehicleRoutes = require('./routes/vehicles');
 const categoryRoutes = require('./routes/categories');
-const reviewRoutes = require('./routes/reviews');
-const marketingRoutes = require('./routes/marketing');
+const brandRoutes = require('./routes/brands');
+const modelRoutes = require('./routes/models');
+const searchRoutes = require('./routes/search');
+const favouriteRoutes = require('./routes/favourites');
+const packageRoutes = require('./routes/packages');
+const paymentRoutes = require('./routes/payments');
+const notificationRoutes = require('./routes/notifications');
+const adminRoutes = require('./routes/admin');
+const reportRoutes = require('./routes/reports');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Trust cPanel / Apache / LiteSpeed reverse proxy for accurate client IP rate-limiting
 app.set('trust proxy', 1);
 
-// 1. HTTP Security Headers (XSS, Clickjacking, MIME-sniffing, HSTS protection)
+// 1. Security Headers
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
 
-// 2. Strict CORS Policy (Allow only official Techla domains & local dev)
+// 2. Strict CORS Policy for Techla Vehicles domains & local dev
 const ALLOWED_ORIGINS = [
-  'https://techla.lk',
-  'https://www.techla.lk',
-  'https://techlabackend.techla.lk',
-  'https://www.techlabackend.techla.lk',
+  'https://techlavehicles.techla.lk',
+  'https://www.techlavehicles.techla.lk',
+  'https://vehicles.techla.lk',
+  'https://www.vehicles.techla.lk',
+  'https://techlavehiclesback.techla.lk',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'http://localhost:5000',
@@ -40,78 +48,57 @@ const ALLOWED_ORIGINS = [
   'http://localhost:5173',
 ];
 
-const corsMiddleware = cors({
-  origin: (origin, callback) => {
-    // Allow server-to-server / direct browser address bar requests (no Origin header)
-    if (!origin || ALLOWED_ORIGINS.includes(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('CORS policy: Origin not allowed'));
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-agent-secret'],
-});
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('CORS policy: Origin not allowed'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
 
-app.use((req, res, next) => {
-  // Standalone token-protected HTML approval pages opened from email clients (Gmail/mobile WebView often send Origin: null)
-  if (
-    req.path.startsWith('/api/auth/2fa/secret-code/approve') ||
-    req.path.startsWith('/api/auth/2fa/secret-code/deny')
-  ) {
-    return next();
-  }
-  return corsMiddleware(req, res, next);
-});
-
-// 3. Rate Limiters (Brute-Force & Spam Protection)
+// 3. Rate Limiters
 const globalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 300,
+  windowMs: 15 * 60 * 1000,
+  max: 400,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests from this IP. Please try again later.' },
 });
 
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 25,
+  windowMs: 15 * 60 * 1000,
+  max: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
+  message: { error: 'Too many authentication attempts. Please try again in 15 minutes.' },
 });
 
-const orderLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20,
+const writeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many order submissions. Please try again shortly.' },
+  message: { error: 'Too many submissions. Please wait a moment and try again.' },
 });
 
 app.use('/api', globalLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/google', authLimiter);
-app.use('/api/auth/2fa/verify', authLimiter);
-app.use('/api/auth/2fa/resend', authLimiter);
-app.use('/api/auth/2fa/secret-code/request-unlock', authLimiter);
-app.use('/api/auth/2fa/approver-email/request-otp', authLimiter);
-app.use('/api/auth/2fa/approver-email/confirm', authLimiter);
-app.use('/api/auth/change-password', authLimiter);
-app.use('/api/orders', (req, res, next) => {
-  if (req.method === 'POST') return orderLimiter(req, res, next);
-  return next();
-});
-app.use('/api/reviews', (req, res, next) => {
-  if (req.method === 'POST') return orderLimiter(req, res, next);
-  return next();
-});
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/reports', writeLimiter);
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ limit: '10mb', extended: true }));
+// Body parsers (15MB cap to safely support multi-image compressed WebP payloads)
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ limit: '15mb', extended: true }));
 
-// Built-in Zero-Dependency Gzip Compression for JSON responses > 1KB
+// Built-in Gzip Compression for JSON responses > 1KB
 app.use((req, res, next) => {
   const acceptEncoding = req.headers['accept-encoding'] || '';
   if (!acceptEncoding.includes('gzip')) return next();
@@ -133,19 +120,66 @@ app.use((req, res, next) => {
   next();
 });
 
-// API Routes
+// 4. Mount All Techla Vehicles API Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/orders', orderRoutes);
-app.use('/api/products', productRoutes);
-app.use('/api/settings', settingsRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/dealers', dealerRoutes);
+app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/categories', categoryRoutes);
-app.use('/api/reviews', reviewRoutes);
-app.use('/api/marketing', marketingRoutes);
+app.use('/api/brands', brandRoutes);
+app.use('/api/models', modelRoutes);
+app.use('/api/search', searchRoutes);
+app.use('/api/favourites', favouriteRoutes);
+app.use('/api/packages', packageRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/reports', reportRoutes);
 
+// Dynamic XML Sitemap for SEO
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    const base = 'https://techlavehicles.techla.lk';
+    const [categories, vehicles, dealers] = await Promise.all([
+      prisma.vehicleCategory.findMany({ where: { isActive: true }, select: { slug: true, updatedAt: true } }),
+      prisma.vehicle.findMany({ where: { status: 'PUBLISHED' }, select: { id: true, slug: true, updatedAt: true }, take: 5000 }),
+      prisma.dealer.findMany({ where: { status: 'APPROVED' }, select: { slug: true, updatedAt: true }, take: 1000 }),
+    ]);
+
+    const urls = [
+      `<url><loc>${base}/</loc><priority>1.0</priority></url>`,
+      `<url><loc>${base}/vehicles</loc><priority>0.9</priority></url>`,
+      `<url><loc>${base}/dealers</loc><priority>0.8</priority></url>`,
+      ...categories.map((c) => `<url><loc>${base}/category/${c.slug}</loc><priority>0.8</priority></url>`),
+      ...vehicles.map((v) => `<url><loc>${base}/vehicles/${v.slug}/${v.id}</loc><lastmod>${v.updatedAt.toISOString()}</lastmod><priority>0.7</priority></url>`),
+      ...dealers.map((d) => `<url><loc>${base}/dealers/${d.slug}</loc><lastmod>${d.updatedAt.toISOString()}</lastmod><priority>0.6</priority></url>`),
+    ];
+
+    res.set('Content-Type', 'application/xml');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`);
+  } catch (err) {
+    res.status(500).send('Failed to generate sitemap');
+  }
+});
+
+// Health check
 app.get('/', (req, res) => {
-  res.json({ message: 'Techla API is running...' });
+  res.json({
+    service: 'Techla Vehicles API',
+    status: 'running',
+    version: '1.0.0',
+  });
+});
+
+// Global error handler
+app.use((err, req, res, next) => {
+  if (err && err.message && err.message.startsWith('CORS policy')) {
+    return res.status(403).json({ error: err.message });
+  }
+  console.error('[API Error]', err);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+  console.log(`Techla Vehicles API running on port ${PORT}`);
 });

@@ -1,168 +1,96 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Phone, Mail, MapPin, ShieldCheck, Car } from 'lucide-react';
 import TechlaLogo from './TechlaLogo';
-import { fetchSettingsCached } from '../utils/storeCache';
-import { parsePhoneNumbers, toTelHref } from '../utils/phoneHelpers';
 
 export default function Footer() {
-  const navigate = useNavigate();
-  const [whatsappNum, setWhatsappNum] = useState('94756404100');
-  const [hotlinePhone, setHotlinePhone] = useState('+94 75 640 4100');
-  const [storeEmail, setStoreEmail] = useState('support@techla.lk');
-
-  useEffect(() => {
-    fetchSettingsCached()
-      .then((data) => {
-        if (data?.whatsappNumber) {
-          setWhatsappNum(data.whatsappNumber.replace(/[^0-9]/g, ''));
-        }
-        if (data?.hotlinePhone) {
-          setHotlinePhone(data.hotlinePhone);
-        }
-        if (data?.storeEmail) {
-          setStoreEmail(data.storeEmail);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const scrollToHomeSection = (sectionId) => (e) => {
-    e.preventDefault();
-    navigate('/');
-    setTimeout(() => {
-      const el = document.getElementById(sectionId);
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
-    }, 120);
-  };
+  const year = new Date().getFullYear();
 
   return (
-    <footer className="bg-slate-950 dark:bg-[#03060d] border-t border-slate-800 dark:border-white/10 py-16 text-slate-400 text-xs transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-slate-800 dark:border-white/10">
-          
-          {/* Brand Info */}
-          <div className="lg:col-span-2 space-y-4">
-            <Link to="/" className="flex items-center gap-2.5 w-fit">
-              <div className="w-10 h-10 rounded-lg bg-techla-500/20 border border-techla-500/40 flex items-center justify-center p-1 text-cyanGlow">
-                <TechlaLogo className="w-full h-full" />
+    <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 mt-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+        {/* Brand */}
+        <div>
+          <div className="flex items-center gap-2.5 mb-4">
+            <TechlaLogo className="w-9 h-9" />
+            <div>
+              <div className="font-heading font-extrabold text-lg text-white">
+                TECHLA <span className="text-techla-400">VEHICLES</span>
               </div>
-              <span className="font-heading font-black text-xl text-white">
-                TECH<span className="text-cyanGlow">LA</span> <span className="text-xs font-normal text-slate-400">(PVT) LTD</span>
-              </span>
-            </Link>
-            <p className="text-slate-400 text-xs leading-relaxed max-w-sm">
-              TECHLA (Pvt) Ltd is Sri Lanka's premier emerging technology enterprise, providing end-to-end IT services, enterprise networking, CCTV surveillance, and high-performance custom computer solutions.
-            </p>
-            <div className="flex items-center gap-3 pt-2">
-              <a href="#" className="w-8 h-8 rounded-lg bg-white/5 hover:bg-techla-500/20 text-slate-300 hover:text-cyanGlow border border-white/10 flex items-center justify-center transition-all">
-                <i className="fa-brands fa-facebook-f text-xs" />
-              </a>
-              <a href="#" className="w-8 h-8 rounded-lg bg-white/5 hover:bg-techla-500/20 text-slate-300 hover:text-cyanGlow border border-white/10 flex items-center justify-center transition-all">
-                <i className="fa-brands fa-instagram text-xs" />
-              </a>
-              <a href="#" className="w-8 h-8 rounded-lg bg-white/5 hover:bg-techla-500/20 text-slate-300 hover:text-cyanGlow border border-white/10 flex items-center justify-center transition-all">
-                <i className="fa-brands fa-linkedin-in text-xs" />
-              </a>
-              <a href="#" className="w-8 h-8 rounded-lg bg-white/5 hover:bg-techla-500/20 text-slate-300 hover:text-cyanGlow border border-white/10 flex items-center justify-center transition-all">
-                <i className="fa-brands fa-youtube text-xs" />
-              </a>
+              <div className="text-xs text-slate-400">techlavehicles.techla.lk</div>
             </div>
           </div>
-
-          {/* Solutions Links */}
-          <div className="space-y-3">
-            <h4 className="font-heading text-sm font-bold text-white uppercase tracking-wider font-tech">Digital & IT Services</h4>
-            <ul className="space-y-2 text-xs text-slate-400">
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">Web Page & Website Development</Link></li>
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">Custom POS & Inventory Software</Link></li>
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">Mobile App Development (Android/iOS)</Link></li>
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">Photo & Video Editing Production</Link></li>
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">Social Media Marketing & Meta Ads</Link></li>
-              <li><Link to="/it-solutions" className="hover:text-cyanGlow transition-colors">CCTV Security & Smart Setup</Link></li>
-            </ul>
+          <p className="text-sm text-slate-400 leading-relaxed mb-4">
+            Sri Lanka&apos;s trusted vehicle classified marketplace under the TECHLA brand. Buy and sell cars,
+            motorbikes, three wheelers, vans, SUVs, and commercial vehicles across all 25 districts.
+          </p>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 text-xs text-emerald-400 font-medium">
+            <ShieldCheck className="w-4 h-4" /> Verified Listings &amp; Dealers
           </div>
-
-          {/* Smart Devices */}
-          <div className="space-y-3">
-            <h4 className="font-heading text-sm font-bold text-white uppercase tracking-wider font-tech">Smart Devices</h4>
-            <ul className="space-y-2">
-              <li>
-                <Link to="/catalog/smart-devices?sub=Laptops" className="hover:text-cyanGlow transition-colors">
-                  Laptops
-                </Link>
-              </li>
-              <li>
-                <Link to="/catalog/smart-devices?sub=Mobile+Phones" className="hover:text-cyanGlow transition-colors">
-                  Mobile Phones
-                </Link>
-              </li>
-              <li>
-                <Link to="/catalog/smart-devices?sub=Desktop+Full+Sets" className="hover:text-cyanGlow transition-colors">
-                  Desktop Full Sets
-                </Link>
-              </li>
-              <li>
-                <Link to="/catalog/smart-devices?sub=Desktop+CPUs" className="hover:text-cyanGlow transition-colors">
-                  Desktop CPUs
-                </Link>
-              </li>
-              <li>
-                <Link to="/catalog/smart-devices?sub=Smart+TVs+%26+Audio" className="hover:text-cyanGlow transition-colors">
-                  Smart TV
-                </Link>
-              </li>
-              <li>
-                <Link to="/catalog/smart-devices" className="hover:text-cyanGlow transition-colors">
-                  All Smart Devices
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* Customer Support */}
-          <div className="space-y-3">
-            <h4 className="font-heading text-sm font-bold text-white uppercase tracking-wider font-tech">Customer Support</h4>
-            <ul className="space-y-2">
-              <li>
-                <Link to="/contact" className="text-cyanGlow font-bold hover:text-white transition-colors inline-flex items-center gap-1.5">
-                  <i className="fa-solid fa-headset text-[11px]" />
-                  <span>Contact Us (All Numbers &amp; Support)</span>
-                </Link>
-              </li>
-              <li><Link to="/track-order" className="hover:text-cyanGlow transition-colors">Track Your Order</Link></li>
-              <li><a href={`https://wa.me/${whatsappNum}`} target="_blank" rel="noopener noreferrer" className="hover:text-cyanGlow transition-colors">Emergency WhatsApp</a></li>
-              <li><a href="#about" onClick={scrollToHomeSection('about')} className="hover:text-cyanGlow transition-colors">About Us</a></li>
-              <li><Link to="/contact" className="hover:text-cyanGlow transition-colors">Warranty &amp; RMA Policy</Link></li>
-            </ul>
-            <div className="pt-2 border-t border-white/10 space-y-1 text-[11px]">
-              {parsePhoneNumbers(hotlinePhone).slice(0, 2).map((num, idx) => (
-                <a
-                  key={idx}
-                  href={toTelHref(num)}
-                  className="block text-slate-300 hover:text-cyanGlow transition-colors"
-                >
-                  <i className="fa-solid fa-phone text-[10px] mr-1.5 text-techla-400" />
-                  {num}
-                </a>
-              ))}
-              <a
-                href={`mailto:${storeEmail}`}
-                className="block text-slate-300 hover:text-cyanGlow transition-colors break-all"
-              >
-                <i className="fa-solid fa-envelope text-[10px] mr-1.5 text-techla-400" />
-                {storeEmail}
-              </a>
-            </div>
-          </div>
-
         </div>
 
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500">
-          <p>&copy; 2026 TECHLA (PVT) LTD. All Rights Reserved. Registered in Sri Lanka.</p>
-          <p className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>All Systems Operational &bull; High Reliability</span>
-          </p>
+        {/* Categories */}
+        <div>
+          <h4 className="font-heading font-bold text-white mb-3 text-sm uppercase tracking-wider">Vehicle Categories</h4>
+          <ul className="space-y-2 text-sm">
+            {[
+              ['Cars', '/category/cars'],
+              ['Motorbikes', '/category/motorbikes'],
+              ['Three Wheelers', '/category/three-wheelers'],
+              ['Vans', '/category/vans'],
+              ['SUVs & Jeeps', '/category/suvs'],
+              ['Lorries & Heavy Vehicles', '/category/lorries'],
+            ].map(([label, to]) => (
+              <li key={to}>
+                <Link to={to} className="hover:text-techla-400 transition">
+                  {label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Quick Links */}
+        <div>
+          <h4 className="font-heading font-bold text-white mb-3 text-sm uppercase tracking-wider">Marketplace</h4>
+          <ul className="space-y-2 text-sm">
+            <li><Link to="/vehicles" className="hover:text-techla-400 transition">Advanced Search</Link></li>
+            <li><Link to="/post-ad" className="hover:text-techla-400 transition">Post Your Vehicle Ad</Link></li>
+            <li><Link to="/dealers" className="hover:text-techla-400 transition">Verified Vehicle Dealers</Link></li>
+            <li><Link to="/dashboard" className="hover:text-techla-400 transition">My Account &amp; Ads</Link></li>
+            <li><Link to="/dealer-dashboard" className="hover:text-techla-400 transition">Dealer Portal</Link></li>
+          </ul>
+        </div>
+
+        {/* Contact */}
+        <div>
+          <h4 className="font-heading font-bold text-white mb-3 text-sm uppercase tracking-wider">Contact Techla Vehicles</h4>
+          <ul className="space-y-2.5 text-sm">
+            <li className="flex items-center gap-2.5">
+              <Phone className="w-4 h-4 text-techla-400 shrink-0" />
+              <a href="tel:+94756404100" className="hover:text-white">+94 75 640 4100</a>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <Mail className="w-4 h-4 text-techla-400 shrink-0" />
+              <a href="mailto:vehicles@techla.lk" className="hover:text-white">vehicles@techla.lk</a>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <MapPin className="w-4 h-4 text-techla-400 shrink-0 mt-0.5" />
+              <span>TECHLA (PVT) LTD, Colombo &amp; Matale, Sri Lanka</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div className="border-t border-slate-800 py-5 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+          <p>© {year} TECHLA (PVT) LTD — Techla Vehicles. All rights reserved.</p>
+          <div className="flex items-center gap-4">
+            <span className="inline-flex items-center gap-1"><Car className="w-3.5 h-3.5 text-techla-400" /> Island-wide Sri Lanka</span>
+            <a href="https://techla.lk" target="_blank" rel="noreferrer" className="hover:text-slate-300">
+              Main Techla Store
+            </a>
+          </div>
         </div>
       </div>
     </footer>

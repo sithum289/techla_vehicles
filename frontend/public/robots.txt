@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /dealer-dashboard
 
-Sitemap: https://techla.lk/sitemap.xml
-
+Sitemap: https://techlavehiclesback.techla.lk/sitemap.xml

@@ -1,5 +1,4 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Techla Vehicles – Prisma 7 Schema (PostgreSQL / Supabase)
 
 generator client {
   provider = "prisma-client-js"
@@ -10,124 +9,506 @@ datasource db {
   provider = "postgresql"
 }
 
-enum Role {
+enum UserRole {
   USER
+  DEALER
+  MODERATOR
   ADMIN
+  SUPER_ADMIN
 }
 
-enum OrderStatus {
+enum DealerStatus {
   PENDING
-  CONFIRMED
-  PROCESSING
-  SHIPPED
-  DELIVERED
+  APPROVED
+  SUSPENDED
+}
+
+enum AdStatus {
+  PENDING_APPROVAL
+  PUBLISHED
+  REJECTED
+  EXPIRED
+  SOLD
+}
+
+enum PriceType {
+  NEGOTIABLE
+  FIXED
+}
+
+enum RegistrationStatus {
+  REGISTERED
+  UNREGISTERED
+}
+
+enum SellerType {
+  INDIVIDUAL
+  DEALER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
   CANCELLED
 }
 
+enum PaymentMethod {
+  FREE
+  BANK_TRANSFER
+  GATEWAY
+}
+
+enum ReportStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportType {
+  REPORT
+  COMPLAINT
+}
+
 model User {
+  id                   String    @id @default(uuid())
+  email                String    @unique
+  password             String
+  name                 String?
+  phone                String?
+  whatsapp             String?
+  avatar               String?   @db.Text
+  googleId             String?   @unique
+  role                 UserRole  @default(USER)
+  isEmailVerified      Boolean   @default(false)
+  emailVerifyToken     String?
+  emailVerifyExpires   DateTime?
+  resetPasswordToken   String?
+  resetPasswordExpires DateTime?
+  isActive             Boolean   @default(true)
+  isBanned             Boolean   @default(false)
+  banReason            String?
+  lastLoginAt          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  profile       UserProfile?
+  dealer        Dealer?
+  adminUser     AdminUser?
+  vehicles      Vehicle[]               @relation("UserVehicles")
+  approvedAds   Vehicle[]               @relation("ApprovedByAdmin")
+  favourites    Favourite[]
+  payments      AdvertisementPayment[]  @relation("UserPayments")
+  verifiedPays  AdvertisementPayment[]  @relation("VerifiedPayments")
+  reports       ReportedAdvertisement[] @relation("UserReports")
+  resolvedReps  ReportedAdvertisement[] @relation("ResolvedReports")
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([role])
+  @@index([createdAt])
+}
+
+model UserProfile {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  district      String?
+  city          String?
+  address       String?
+  whatsapp      String?
+  bio           String?  @db.Text
+  nicNumber     String?
+  preferredLang String   @default("en")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Dealer {
+  id              String       @id @default(uuid())
+  userId          String       @unique
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug            String       @unique
+  businessName    String
+  logo            String?      @db.Text
+  banner          String?      @db.Text
+  description     String?      @db.Text
+  contactNumber   String
+  whatsappNumber  String?
+  email           String
+  website         String?
+  businessAddress String
+  district        String
+  city            String?
+  isVerified      Boolean      @default(false)
+  verifiedAt      DateTime?
+  status          DealerStatus @default(PENDING)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  vehicles Vehicle[]
+
+  @@index([district])
+  @@index([status])
+  @@index([isVerified])
+}
+
+model VehicleCategory {
+  id          String            @id @default(uuid())
+  name        String
+  slug        String            @unique
+  icon        String            @default("Car")
+  description String?
+  parentId    String?
+  parent      VehicleCategory?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  subcategories VehicleCategory[] @relation("CategoryHierarchy")
+  sortOrder   Int               @default(0)
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  models   VehicleModel[]
+  vehicles Vehicle[]
+
+  @@index([parentId])
+  @@index([sortOrder])
+}
+
+model VehicleBrand {
   id        String   @id @default(uuid())
-  email     String   @unique
-  name      String?
-  phone     String?
-  password  String
-  googleId  String?
-  avatar    String?
-  role      Role     @default(USER)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  orders    Order[]
-}
-
-model Product {
-  id            String      @id @default(uuid())
-  title         String
-  category      String      // Mobile Phones, Laptops, Accessories, Electronics, CCTV Systems, PC Parts, Home Appliances
-  price         Float       // Selling / Discounted Price
-  originalPrice Float?      // Strikethrough Regular Price (e.g. was 150,000 now 135,000)
-  discount      Int?        // e.g. 10% OFF
-  stock         Int         @default(0)
-  inStock       Boolean     @default(true) // In Stock or Sold Out
-  salesCount    Int         @default(0)    // Auto calculated on orders to rank Most Popular / Best Seller
-  viewsCount    Int         @default(0)    // Popularity view counter
-  images        String[]    @default([]) // Multiple images array
-  image         String?     // Primary cover image
-  brand         String?     // Apple, Samsung, Xiaomi, Asus, Dell, Singer, LG etc.
-  description   String?
-  specs         Json?       // Optional specs key-values
-  condition     String?     @default("Brand New") // Brand New, Official Company Warranty, etc.
-  featured      Boolean     @default(false)
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
-  orderItems    OrderItem[]
-}
-
-model Order {
-  id              String      @id @default(uuid())
-  userId          String?     // null if placed by Guest
-  user            User?       @relation(fields: [userId], references: [id])
-  customerName    String
-  customerPhone   String
-  customerEmail   String?
-  shippingAddress String
-  totalAmount     Float
-  status          OrderStatus @default(PENDING)
-  paymentMethod   String      @default("cod") // cod, bank, koko, helapay
-  paymentStatus   String      @default("pending") // pending, paid, verified
-  paymentReceipt  String?     // Optional deposit slip or transaction ref
-  notes           String?
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
-  items           OrderItem[]
-}
-
-model OrderItem {
-  id        String   @id @default(uuid())
-  orderId   String
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  productId String?
-  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
-  title     String
-  price     Float
-  quantity  Int
-}
-
-model SiteSetting {
-  id              String   @id @default("global_settings")
-  hotlinePhone    String   @default("+94 77 123 4567")
-  whatsappNumber  String   @default("94771234567")
-  storeEmail      String   @default("sales@techla.lk")
-  noticeBanner    String   @default("Island-wide Cash on Delivery | Direct Authorized Agent Barcode Warranty | Showroom Pickup Available")
-  showroomAddress String   @default("Colombo, Sri Lanka")
-  
-  // Bank Account & Electronic Payment Configuration
-  bankName        String   @default("Commercial Bank of Ceylon")
-  accountName     String   @default("TECHLA (PVT) LTD")
-  accountNumber   String   @default("100012345678")
-  branchName      String   @default("Kollupitiya Branch")
-  bankQrCodeUrl   String?  @default("")
-  
-  // COD Delivery Restrictions & Payment Hotline
-  codAvailableArea String   @default("Matale & Surrounding Area Only (මාතලේ සහ ඒ අවට ප්‍රදේශ සඳහා පමණි)")
-  paymentHotline   String   @default("+94 77 123 4567")
-  
-  // Koko / HelaPay / LankaQR Configuration
-  kokoEnabled      Boolean  @default(true)
-  kokoMerchantLink String?  @default("")
-  kokoInstructions String?  @default("Koko 3-month installment link will be provided. Contact sales or send screenshot via WhatsApp.")
-  helaPayEnabled   Boolean  @default(true)
-  helaPayMerchantLink String? @default("")
-  helaPayInstructions String? @default("Scan LankaQR / HelaPay with your banking app and WhatsApp the transfer slip.")
-  
-  updatedAt       DateTime @updatedAt
-}
-
-model Category {
-  id        String   @id @default(uuid())
+  name      String   @unique
   slug      String   @unique
-  name      String
-  icon      String   @default("fa-layer-group")
-  order     Int      @default(0)
-  columns   Json     @default("[]") // [{ title: "ACCESSORIES", items: ["Notebook Adapters", ...] }, ...]
+  logo      String?  @db.Text
+  isPopular Boolean  @default(false)
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  models   VehicleModel[]
+  vehicles Vehicle[]
+
+  @@index([isPopular])
+  @@index([sortOrder])
+}
+
+model VehicleModel {
+  id         String           @id @default(uuid())
+  brandId    String
+  brand      VehicleBrand     @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  categoryId String?
+  category   VehicleCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  name       String
+  slug       String
+  isActive   Boolean          @default(true)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  vehicles Vehicle[]
+
+  @@unique([brandId, slug])
+  @@index([brandId])
+  @@index([categoryId])
+}
+
+model Vehicle {
+  id                 Int                @id @default(autoincrement())
+  slug               String
+  title              String
+  userId             String
+  user               User               @relation("UserVehicles", fields: [userId], references: [id], onDelete: Cascade)
+  dealerId           String?
+  dealer             Dealer?            @relation(fields: [dealerId], references: [id], onDelete: SetNull)
+  categoryId         String
+  category           VehicleCategory    @relation(fields: [categoryId], references: [id])
+  brandId            String
+  brand              VehicleBrand       @relation(fields: [brandId], references: [id])
+  modelId            String?
+  model              VehicleModel?      @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  customModel        String?
+  variant            String?
+  manufacturingYear  Int
+  registrationYear   Int?
+  condition          String             @default("Used") // Brand New, Reconditioned, Used
+  mileage            Int?
+  fuelType           String             // Petrol, Diesel, Hybrid, Electric, CNG, Other
+  transmission       String             // Automatic, Manual, Tiptronic, CVT, Other
+  engineCapacity     Int?               // in cc
+  bodyType           String?
+  exteriorColour     String?
+  doors              Int?
+  seats              Int?
+  price              Int                // in LKR
+  priceType          PriceType          @default(NEGOTIABLE)
+  description        String             @db.Text
+
+  // Registration Details
+  registrationNumber String?
+  registrationStatus RegistrationStatus @default(REGISTERED)
+  previousOwners     Int?
+  importStatus       String?            // Local Agent, Reconditioned Import, Brand New Import, etc.
+
+  // Seller Info Snapshot
+  sellerType         SellerType         @default(INDIVIDUAL)
+  sellerName         String
+  contactNumber      String
+  whatsappNumber     String?
+  sellerEmail        String?
+  district           String
+  city               String
+  location           String?
+
+  // Package & Promotion
+  packageId          String?
+  package            AdvertisementPackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  isFeatured         Boolean            @default(false)
+  isHomepage         Boolean            @default(false)
+  isTopAd            Boolean            @default(false)
+  bumpUpsRemaining   Int                @default(0)
+  lastBumpedAt       DateTime?
+  expiresAt          DateTime?
+
+  // Status & Moderation
+  status             AdStatus           @default(PENDING_APPROVAL)
+  rejectionReason    String?
+  approvedAt         DateTime?
+  approvedById       String?
+  approvedBy         User?              @relation("ApprovedByAdmin", fields: [approvedById], references: [id], onDelete: SetNull)
+  soldAt             DateTime?
+
+  // Engagement Metrics
+  viewsCount         Int                @default(0)
+  phoneClicks        Int                @default(0)
+  whatsappClicks     Int                @default(0)
+
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  images             VehicleImage[]
+  specifications     VehicleSpecification[]
+  payments           AdvertisementPayment[]
+  favourites         Favourite[]
+  reports            ReportedAdvertisement[]
+
+  @@index([categoryId])
+  @@index([brandId])
+  @@index([modelId])
+  @@index([price])
+  @@index([manufacturingYear])
+  @@index([district])
+  @@index([status])
+  @@index([createdAt])
+  @@index([status, isTopAd, isFeatured, createdAt])
+  @@index([userId])
+  @@index([dealerId])
+}
+
+model VehicleImage {
+  id        String   @id @default(uuid())
+  vehicleId Int
+  vehicle   Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  url       String   @db.Text // Compressed WebP data URL or external/Supabase Storage URL
+  isPrimary Boolean  @default(false)
+  sortOrder Int      @default(0)
+  sizeKB    Float?
+  createdAt DateTime @default(now())
+
+  @@index([vehicleId, isPrimary, sortOrder])
+}
+
+model VehicleSpecification {
+  id        String  @id @default(uuid())
+  vehicleId Int
+  vehicle   Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  specKey   String
+  specValue String
+
+  @@index([vehicleId])
+}
+
+model AdvertisementPackage {
+  id           String   @id @default(uuid())
+  name         String   @unique
+  slug         String   @unique
+  description  String?
+  priceLkr     Int      @default(0) // Free = 0; never hardcoded in frontend
+  durationDays Int      @default(30)
+  maxImages    Int      @default(5)
+  isFeatured   Boolean  @default(false)
+  isHomepage   Boolean  @default(false)
+  isTopListing Boolean  @default(false)
+  bumpUpsCount Int      @default(0)
+  badgeColor   String   @default("#0072ff")
+  isActive     Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  vehicles Vehicle[]
+  payments AdvertisementPayment[]
+
+  @@index([isActive, sortOrder])
+}
+
+model AdvertisementPayment {
+  id                   String               @id @default(uuid())
+  referenceCode        String               @unique
+  userId               String
+  user                 User                 @relation("UserPayments", fields: [userId], references: [id], onDelete: Cascade)
+  vehicleId            Int
+  vehicle              Vehicle              @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  packageId            String
+  package              AdvertisementPackage @relation(fields: [packageId], references: [id])
+  amountLkr            Int
+  currency             String               @default("LKR")
+  paymentMethod        PaymentMethod        @default(FREE)
+  gatewayProvider      String?
+  gatewayTransactionId String?
+  status               PaymentStatus        @default(PENDING)
+  bankSlipUrl          String?              @db.Text
+  bankReference        String?
+  notes                String?              @db.Text
+  verifiedById         String?
+  verifiedBy           User?                @relation("VerifiedPayments", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedAt           DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@index([userId])
+  @@index([vehicleId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Favourite {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vehicleId Int
+  vehicle   Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, vehicleId])
+  @@index([userId])
+}
+
+model ReportedAdvertisement {
+  id            String       @id @default(uuid())
+  vehicleId     Int?
+  vehicle       Vehicle?     @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  reporterId    String?
+  reporter      User?        @relation("UserReports", fields: [reporterId], references: [id], onDelete: SetNull)
+  reporterName  String?
+  reporterEmail String?
+  type          ReportType   @default(REPORT)
+  reason        String
+  details       String?      @db.Text
+  status        ReportStatus @default(OPEN)
+  adminNotes    String?      @db.Text
+  resolvedById  String?
+  resolvedBy    User?        @relation("ResolvedReports", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt    DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, type])
+  @@index([vehicleId])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("INFO") // INFO, APPROVAL, PAYMENT, SYSTEM, ALERT
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AdminRole {
+  id          String            @id @default(uuid())
+  name        String            @unique // SUPER_ADMIN, ADMIN, MODERATOR
+  displayName String
+  description String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  permissions AdminPermission[]
+  adminUsers  AdminUser[]
+}
+
+model AdminPermission {
+  id        String    @id @default(uuid())
+  roleId    String
+  role      AdminRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  module    String
+  canView   Boolean   @default(true)
+  canCreate Boolean   @default(false)
+  canEdit   Boolean   @default(false)
+  canDelete Boolean   @default(false)
+
+  @@unique([roleId, module])
+}
+
+model AdminUser {
+  id         String    @id @default(uuid())
+  userId     String    @unique
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId     String
+  role       AdminRole @relation(fields: [roleId], references: [id])
+  department String?
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorEmail String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, createdAt])
+  @@index([actorId])
+}
+
+model WebsiteSetting {
+  id                    String   @id @default("global_settings")
+  siteName              String   @default("Techla Vehicles")
+  siteUrl               String   @default("https://techlavehicles.techla.lk")
+  tagline               String   @default("Sri Lanka's Trusted Vehicle Classified Marketplace")
+  hotlinePhone          String   @default("+94 75 640 4100")
+  whatsappNumber        String   @default("94756404100")
+  supportEmail          String   @default("vehicles@techla.lk")
+  address               String   @default("Colombo & Matale, Sri Lanka")
+  maxImagesFree         Int      @default(5)
+  defaultAdDurationDays Int      @default(30)
+  requireAdApproval     Boolean  @default(true)
+  enableBankTransfer    Boolean  @default(true)
+  bankName              String   @default("Commercial Bank of Ceylon")
+  bankAccountName       String   @default("TECHLA (PVT) LTD")
+  bankAccountNumber     String   @default("100012345678")
+  bankBranch            String   @default("Colombo Branch")
+  bankInstructions      String   @default("Transfer the package amount and upload your bank slip or transaction reference. Your ad will be activated upon verification.") @db.Text
+  smtpHost              String?  @default("")
+  smtpPort              Int?     @default(465)
+  smtpUser              String?  @default("")
+  smtpPass              String?  @default("")
+  smtpFrom              String?  @default("Techla Vehicles <vehicles@techla.lk>")
+  seoTitle              String   @default("Techla Vehicles | Buy & Sell Cars, Bikes, Vans & SUVs in Sri Lanka")
+  seoDescription        String   @default("Sri Lanka's modern vehicle marketplace by TECHLA. Search cars, motorbikes, three wheelers, vans, SUVs, lorries and verified dealers across all 25 districts.") @db.Text
+  maintenanceMode       Boolean  @default(false)
+  updatedAt             DateTime @updatedAt
 }

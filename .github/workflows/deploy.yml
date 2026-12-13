@@ -1,4 +1,4 @@
-name: Deploy Frontend and Backend to cPanel
+name: Deploy Techla Vehicles (Frontend & Backend to cPanel)
 
 on:
   push:
@@ -6,33 +6,33 @@ on:
       - main
 
 jobs:
-  # 1. FRONTEND DEPLOYMENT (techla.lk -> public_html)
+  # 1. FRONTEND DEPLOYMENT (techlavehicles.techla.lk)
   deploy-frontend:
-    name: Build & Deploy Frontend (techla.lk)
+    name: Build & Deploy Frontend (techlavehicles.techla.lk)
     runs-on: ubuntu-latest
     steps:
-      - name: 🚚 Checkout Code
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: ⚙️ Setup Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: 📦 Install Frontend Dependencies
+      - name: Install Frontend Dependencies
         working-directory: frontend
         run: npm install
 
-      - name: 🔨 Build Frontend Bundle
+      - name: Build Frontend Production Bundle
         working-directory: frontend
         run: npm run build
 
-      - name: 🚀 Sync Frontend Files
+      - name: Sync Frontend Files to techlavehicles.techla.lk
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
+          server: ${{ secrets.VEHICLES_FTP_SERVER }}
+          username: ${{ secrets.VEHICLES_FTP_USERNAME }}
+          password: ${{ secrets.VEHICLES_FTP_PASSWORD }}
           port: 21
           protocol: ftp
           timeout: 120000
@@ -40,35 +40,35 @@ jobs:
           server-dir: ./
           dangerous-clean-slate: false
 
-  # 2. BACKEND DEPLOYMENT (techlabackend.techla.lk)
+  # 2. BACKEND DEPLOYMENT (techlavehiclesback.techla.lk)
   deploy-backend:
-    name: Deploy Backend API (techlabackend.techla.lk)
+    name: Deploy Backend API (techlavehiclesback.techla.lk)
     runs-on: ubuntu-latest
     needs: deploy-frontend
     steps:
-      - name: 🚚 Checkout Code
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: ⚙️ Setup Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: 📦 Install Backend Dependencies & Generate Prisma
+      - name: Install Backend Dependencies & Generate Prisma Client
         working-directory: backend
         run: |
           npm install
           npx prisma generate --config prisma7.config.ts
 
-      - name: ⏳ Brief Pause for cPanel FTP Socket Reset
+      - name: Pause for cPanel FTP Socket Reset
         run: sleep 10
 
-      - name: 🚀 Sync Backend Files to Subdomain
+      - name: Sync Backend Files to techlavehiclesback.techla.lk
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_BACKEND_USERNAME }}
-          password: ${{ secrets.FTP_BACKEND_PASSWORD }}
+          server: ${{ secrets.VEHICLES_FTP_SERVER }}
+          username: ${{ secrets.VEHICLES_FTP_BACKEND_USERNAME }}
+          password: ${{ secrets.VEHICLES_FTP_BACKEND_PASSWORD }}
           port: 21
           protocol: ftp
           timeout: 300000
@@ -79,9 +79,5 @@ jobs:
             **/.git*
             **/.git*/**
             **/node_modules/**
-            **/.agents/**
-            **/.claude/**
-            **/.windsurf/**
-            **/skills-lock.json
-            **/package-lock.json
+            **/.env
             **/*.log
