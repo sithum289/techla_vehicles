@@ -4,4 +4,5 @@ Disallow: /admin
 Disallow: /dashboard
 Disallow: /dealer-dashboard
 
+Sitemap: https://techlavehicles.techla.lk/sitemap.xml
 Sitemap: https://techlavehiclesback.techla.lk/sitemap.xml
