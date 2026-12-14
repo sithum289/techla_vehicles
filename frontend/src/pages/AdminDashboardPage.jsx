@@ -215,7 +215,7 @@ export default function AdminDashboardPage() {
                           <div className="font-bold text-sm">{v.title}</div>
                           <div className="text-xs text-techla-600 font-tech font-bold">{formatLkr(v.price)}</div>
                           <div className="text-xs text-slate-500">
-                            {v.district} • {v.user?.email} • Status: <strong>{v.status}</strong>
+                            {v.district} • {v.user?.email} • NIC: <strong>{v.user?.profile?.nicNumber || 'Not provided'}</strong> • Status: <strong>{v.status}</strong>
                           </div>
                         </div>
                       </div>
@@ -288,6 +288,7 @@ export default function AdminDashboardPage() {
                   <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500 uppercase">
                     <tr>
                       <th className="p-3">User</th>
+                      <th className="p-3">NIC Number</th>
                       <th className="p-3">Role</th>
                       <th className="p-3">Ads</th>
                       <th className="p-3">Status</th>
@@ -300,6 +301,9 @@ export default function AdminDashboardPage() {
                         <td className="p-3">
                           <div className="font-bold">{u.name || 'Unnamed'}</div>
                           <div className="text-slate-500">{u.email}</div>
+                        </td>
+                        <td className="p-3 font-tech font-semibold text-slate-700 dark:text-slate-300">
+                          {u.profile?.nicNumber || <span className="text-slate-400">—</span>}
                         </td>
                         <td className="p-3 font-semibold">{u.role}</td>
                         <td className="p-3">{u._count?.vehicles ?? 0}</td>

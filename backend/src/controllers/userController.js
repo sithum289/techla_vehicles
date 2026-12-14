@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { cleanPhone, isValidSriLankanPhone, isValidName } = require('../utils/validators');
+const { cleanPhone, cleanNic, isValidSriLankanPhone, isValidSriLankanNIC, isValidName } = require('../utils/validators');
 
 exports.getMyProfile = async (req, res) => {
   try {
@@ -28,10 +28,11 @@ exports.getMyProfile = async (req, res) => {
 
 exports.updateMyProfile = async (req, res) => {
   try {
-    const { name, phone, whatsapp, avatar, district, city, address, bio, preferredLang } = req.body;
+    const { name, phone, whatsapp, avatar, district, city, address, bio, nicNumber, preferredLang } = req.body;
     const cleanName = name !== undefined ? String(name).trim() : undefined;
     const cleanP = phone !== undefined && phone !== '' ? cleanPhone(phone) : phone === '' ? null : undefined;
     const cleanW = whatsapp !== undefined && whatsapp !== '' ? cleanPhone(whatsapp) : whatsapp === '' ? null : undefined;
+    const cleanN = nicNumber !== undefined && nicNumber !== '' ? cleanNic(nicNumber) : nicNumber === '' ? null : undefined;
 
     if (cleanName !== undefined && !isValidName(cleanName)) {
       return res.status(400).json({ error: 'Name must be at least 2 characters' });
@@ -41,6 +42,9 @@ exports.updateMyProfile = async (req, res) => {
     }
     if (cleanW && !isValidSriLankanPhone(cleanW)) {
       return res.status(400).json({ error: 'Invalid Sri Lankan WhatsApp number' });
+    }
+    if (cleanN && !isValidSriLankanNIC(cleanN)) {
+      return res.status(400).json({ error: 'Invalid Sri Lankan NIC number (e.g. 951234567V or 199512345678)' });
     }
     if (avatar && typeof avatar === 'string' && avatar.length > 350000) {
       return res.status(400).json({ error: 'Avatar image is too large (max ~250KB compressed)' });
@@ -61,6 +65,7 @@ exports.updateMyProfile = async (req, res) => {
               address: address || null,
               whatsapp: cleanW || null,
               bio: bio || null,
+              nicNumber: cleanN || null,
               preferredLang: preferredLang || 'en',
             },
             update: {
@@ -69,6 +74,7 @@ exports.updateMyProfile = async (req, res) => {
               ...(address !== undefined ? { address } : {}),
               ...(cleanW !== undefined ? { whatsapp: cleanW } : {}),
               ...(bio !== undefined ? { bio } : {}),
+              ...(cleanN !== undefined ? { nicNumber: cleanN } : {}),
               ...(preferredLang !== undefined ? { preferredLang } : {}),
             },
           },

@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Mail, Lock, User, Phone, Store, MapPin, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  X,
+  Mail,
+  Lock,
+  User,
+  Phone,
+  Store,
+  MapPin,
+  CheckCircle2,
+  AlertCircle,
+  CreditCard,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../constants/api';
 import { SRI_LANKA_DISTRICTS } from '../utils/formatters';
@@ -20,6 +32,8 @@ export default function AuthModal() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [nicNumber, setNicNumber] = useState('');
+  const [acceptedResponsibility, setAcceptedResponsibility] = useState(true);
   const [district, setDistrict] = useState('Colombo');
   const [accountType, setAccountType] = useState('INDIVIDUAL');
   const [businessName, setBusinessName] = useState('');
@@ -79,11 +93,17 @@ export default function AuthModal() {
       if (authModalMode === 'login') {
         await login(email, password);
       } else if (authModalMode === 'register') {
+        if (!acceptedResponsibility) {
+          setError('Please confirm that your NIC and vehicle details are genuine.');
+          setSubmitting(false);
+          return;
+        }
         await register({
           email,
           password,
           name,
           phone,
+          nicNumber,
           district,
           accountType,
           businessName: accountType === 'DEALER' ? businessName : undefined,
@@ -104,8 +124,8 @@ export default function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="relative w-full max-w-md bg-white dark:bg-cardNavy rounded-3xl border border-slate-200 dark:border-borderNavy shadow-2xl p-6 sm:p-7 my-8">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+      <div className="relative w-full max-w-md bg-white dark:bg-cardNavy rounded-3xl border border-slate-200 dark:border-borderNavy shadow-2xl p-6 sm:p-7 my-4 sm:my-6 max-h-[92vh] overflow-y-auto">
         <button
           type="button"
           onClick={() => setIsAuthModalOpen(false)}
@@ -203,9 +223,27 @@ export default function AuthModal() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Full Name"
+                  placeholder="Full Name (as per NIC)"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-borderNavy bg-slate-50 dark:bg-slate-900 text-sm focus:outline-none focus:border-techla-500"
                 />
+              </div>
+
+              <div>
+                <div className="relative">
+                  <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    type="text"
+                    required
+                    value={nicNumber}
+                    onChange={(e) => setNicNumber(e.target.value.toUpperCase())}
+                    placeholder="Sri Lankan NIC (e.g. 951234567V / 199512345678)"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-borderNavy bg-slate-50 dark:bg-slate-900 text-sm uppercase focus:outline-none focus:border-techla-500"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  Kept strictly private — used only for seller accountability &amp; fraud prevention.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -294,6 +332,20 @@ export default function AuthModal() {
                 Forgot password?
               </button>
             </div>
+          )}
+
+          {authModalMode === 'register' && (
+            <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acceptedResponsibility}
+                onChange={(e) => setAcceptedResponsibility(e.target.checked)}
+                className="mt-0.5 rounded"
+              />
+              <span>
+                I confirm my NIC number and vehicle details are genuine, and I take full legal responsibility for my listings on Techla Vehicles.
+              </span>
+            </label>
           )}
 
           <button

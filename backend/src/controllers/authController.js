@@ -7,9 +7,11 @@ const { recordAuditLog } = require('../utils/audit');
 const {
   isValidEmail,
   isValidSriLankanPhone,
+  isValidSriLankanNIC,
   isValidName,
   isValidPassword,
   cleanPhone,
+  cleanNic,
 } = require('../utils/validators');
 
 function sanitizeUser(u) {
@@ -33,10 +35,11 @@ function sanitizeUser(u) {
 
 exports.register = async (req, res) => {
   try {
-    const { email, password, name, phone, district, city, accountType, businessName, businessAddress } = req.body;
+    const { email, password, name, phone, nicNumber, district, city, accountType, businessName, businessAddress } = req.body;
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanName = String(name || '').trim();
     const sanitizedPhone = phone ? cleanPhone(phone) : '';
+    const sanitizedNic = nicNumber ? cleanNic(nicNumber) : '';
 
     if (!cleanEmail || !isValidEmail(cleanEmail)) {
       return res.status(400).json({ error: 'Please provide a valid email address' });
@@ -49,6 +52,9 @@ exports.register = async (req, res) => {
     }
     if (sanitizedPhone && !isValidSriLankanPhone(sanitizedPhone)) {
       return res.status(400).json({ error: 'Please enter a valid Sri Lankan phone number (e.g. 0771234567)' });
+    }
+    if (!sanitizedNic || !isValidSriLankanNIC(sanitizedNic)) {
+      return res.status(400).json({ error: 'Please enter a valid Sri Lankan NIC number (e.g. 951234567V or 199512345678)' });
     }
 
     const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
@@ -76,6 +82,7 @@ exports.register = async (req, res) => {
             district: district || null,
             city: city || null,
             whatsapp: sanitizedPhone || null,
+            nicNumber: sanitizedNic,
           },
         },
         ...(isDealerReg

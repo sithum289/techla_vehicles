@@ -37,7 +37,7 @@ export default function UserDashboardPage() {
   const [favourites, setFavourites] = useState([]);
   const [payments, setPayments] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [profileForm, setProfileForm] = useState({ name: '', phone: '', whatsapp: '', district: 'Colombo', city: '', address: '' });
+  const [profileForm, setProfileForm] = useState({ name: '', phone: '', whatsapp: '', nicNumber: '', district: 'Colombo', city: '', address: '' });
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [toast, setToast] = useState('');
 
@@ -73,6 +73,7 @@ export default function UserDashboardPage() {
         name: user.name || '',
         phone: user.phone || '',
         whatsapp: user.whatsapp || '',
+        nicNumber: user.profile?.nicNumber || '',
         district: user.profile?.district || 'Colombo',
         city: user.profile?.city || '',
         address: user.profile?.address || '',
@@ -361,6 +362,10 @@ export default function UserDashboardPage() {
               <div>
                 <label className="block text-xs font-semibold mb-1">WhatsApp</label>
                 <input type="tel" value={profileForm.whatsapp} onChange={(e) => setProfileForm({ ...profileForm, whatsapp: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-borderNavy bg-slate-50 dark:bg-slate-900 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">NIC Number (Private — Admin Verification)</label>
+                <input type="text" value={profileForm.nicNumber} onChange={(e) => setProfileForm({ ...profileForm, nicNumber: e.target.value.toUpperCase() })} placeholder="951234567V or 199512345678" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-borderNavy bg-slate-50 dark:bg-slate-900 text-sm uppercase" />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">District</label>
