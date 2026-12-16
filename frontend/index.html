@@ -27,6 +27,29 @@
     <meta property="og:image" content="https://techlavehicles.techla.lk/logo.png" />
     <meta property="og:site_name" content="Techla Vehicles" />
 
+    <!-- Structured Data (JSON-LD) for Google Indexing & Sitelinks Searchbox -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "Techla Vehicles",
+      "alternateName": ["TECHLA Vehicles Sri Lanka", "Techla Vehicle Marketplace"],
+      "url": "https://techlavehicles.techla.lk/",
+      "description": "Sri Lanka's trusted vehicle classified marketplace by TECHLA (PVT) LTD. Buy and sell cars, motorbikes, three wheelers, vans, SUVs, lorries and verified dealers across all 25 districts.",
+      "publisher": {
+        "@type": "Organization",
+        "name": "TECHLA (PVT) LTD",
+        "url": "https://techla.lk/",
+        "logo": "https://techlavehicles.techla.lk/logo.png"
+      },
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://techlavehicles.techla.lk/vehicles?q={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    }
+    </script>
+
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -51,6 +74,13 @@
   </head>
   <body class="bg-slate-50 dark:bg-[#050813] text-slate-900 dark:text-slate-100 font-sans selection:bg-[#0072ff] selection:text-white overflow-x-hidden">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:900px;margin:40px auto;padding:20px;font-family:sans-serif;">
+        <h1>Techla Vehicles — Sri Lanka Vehicle Classified Marketplace</h1>
+        <p>Buy and sell Cars, Motorbikes, Three Wheelers, Vans, SUVs, Jeeps, Lorries, Buses, Pickups, Double Cabs and Heavy Vehicles across all 25 districts of Sri Lanka on Techla Vehicles by TECHLA (PVT) LTD.</p>
+        <p>Browse popular brands including Toyota, Honda, Suzuki, Nissan, Mitsubishi, Bajaj, Yamaha, TVS, KIA, Hyundai, BMW, Mercedes-Benz and BYD.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
