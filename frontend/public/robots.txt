@@ -3,6 +3,7 @@ Allow: /
 Disallow: /admin
 Disallow: /dashboard
 Disallow: /dealer-dashboard
+Disallow: /category/three-wheelers
 
 Sitemap: https://techlavehicles.techla.lk/sitemap.xml
 Sitemap: https://techlavehiclesback.techla.lk/sitemap.xml

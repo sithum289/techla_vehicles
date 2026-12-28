@@ -42,10 +42,10 @@ export function getVehiclePath(vehicle) {
   return `/vehicles/${slug}/${vehicle.id}`;
 }
 
-export function setPageMeta({ title, description }) {
+export function setPageMeta({ title, description, exactTitle = false }) {
   if (typeof document === 'undefined') return;
   if (title) {
-    document.title = `${title} | Techla Vehicles Sri Lanka`;
+    document.title = exactTitle ? title : `${title} | Techla Vehicles`;
   }
   if (description) {
     let tag = document.querySelector('meta[name="description"]');

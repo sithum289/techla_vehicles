@@ -54,9 +54,10 @@ export default function HomePage() {
 
   useEffect(() => {
     setPageMeta({
-      title: 'Buy & Sell Cars, Bikes, Vans & SUVs',
+      title: 'Techla Vehicles',
+      exactTitle: true,
       description:
-        'Techla Vehicles is Sri Lanka’s trusted vehicle classified marketplace. Search cars, motorbikes, three wheelers, vans, SUVs and verified dealers across all 25 districts.',
+        'Techla Vehicles is Sri Lanka’s trusted vehicle classified marketplace. Search cars, motorbikes, vans, SUVs and verified dealers across all 25 districts.',
     });
 
     apiFetch('/vehicles/home')
