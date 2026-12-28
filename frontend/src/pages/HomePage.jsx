@@ -3,17 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Search,
   Car,
-  Bike,
-  Truck,
-  Bus,
-  Compass,
-  Package,
-  Wrench,
-  Shield,
-  Cog,
-  Grid,
-  Navigation,
-  BusFront,
   MapPin,
   ArrowRight,
   Store,
@@ -25,22 +14,8 @@ import {
 import { apiFetch } from '../constants/api';
 import { setPageMeta, SRI_LANKA_DISTRICTS } from '../utils/formatters';
 import VehicleCard from '../components/VehicleCard';
+import VehicleCategoryIcon from '../components/VehicleCategoryIcon';
 import { useAuth } from '../context/AuthContext';
-
-const ICON_MAP = {
-  Car,
-  Bike,
-  Navigation,
-  BusFront,
-  Truck,
-  Compass,
-  Package,
-  Bus,
-  Wrench,
-  Shield,
-  Cog,
-  Grid,
-};
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -198,22 +173,19 @@ export default function HomePage() {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-          {(home?.categories || []).map((cat) => {
-            const Icon = ICON_MAP[cat.icon] || Car;
-            return (
-              <Link
-                key={cat.id}
-                to={`/category/${cat.slug}`}
-                className="group p-4 rounded-2xl bg-white dark:bg-cardNavy border border-slate-200 dark:border-borderNavy hover:border-techla-500 hover:shadow-lg transition text-center flex flex-col items-center"
-              >
-                <div className="w-11 h-11 rounded-xl bg-techla-50 dark:bg-techla-900/40 text-techla-600 dark:text-techla-400 flex items-center justify-center mb-2.5 group-hover:bg-techla-500 group-hover:text-white transition">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className="font-semibold text-sm text-slate-900 dark:text-white">{cat.name}</span>
-                <span className="text-xs text-slate-500 mt-0.5">{cat._count?.vehicles ?? 0} ads</span>
-              </Link>
-            );
-          })}
+          {(home?.categories || []).map((cat) => (
+            <Link
+              key={cat.id}
+              to={`/category/${cat.slug}`}
+              className="group p-4 rounded-2xl bg-white dark:bg-cardNavy border border-slate-200 dark:border-borderNavy hover:border-techla-500 hover:shadow-lg transition text-center flex flex-col items-center"
+            >
+              <div className="w-12 h-12 rounded-xl bg-techla-50 dark:bg-techla-900/40 text-techla-600 dark:text-techla-400 flex items-center justify-center mb-2.5 group-hover:bg-techla-500 group-hover:text-white transition">
+                <VehicleCategoryIcon slug={cat.slug} className="w-7 h-7" />
+              </div>
+              <span className="font-semibold text-sm text-slate-900 dark:text-white">{cat.name}</span>
+              <span className="text-xs text-slate-500 mt-0.5">{cat._count?.vehicles ?? 0} ads</span>
+            </Link>
+          ))}
         </div>
       </section>
 
