@@ -1,4 +1,5 @@
-const prisma = require('../db');
+const { db } = require('../firebase');
+const { newId, serializeSnap } = require('../utils/firestoreHelpers');
 const { slugify } = require('../utils/sriLanka');
 const { recordAuditLog } = require('../utils/audit');
 
@@ -6,20 +7,26 @@ const { recordAuditLog } = require('../utils/audit');
 exports.getCategories = async (req, res) => {
   try {
     const includeInactive = req.query.all === 'true';
-    const categories = await prisma.vehicleCategory.findMany({
-      where: includeInactive ? {} : { isActive: true, parentId: null },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      include: {
-        subcategories: {
-          where: includeInactive ? {} : { isActive: true },
-          orderBy: { sortOrder: 'asc' },
-        },
-        _count: {
-          select: { vehicles: { where: { status: 'PUBLISHED' } } },
-        },
-      },
-    });
-    res.json(categories);
+    const [catSnap, vSnap] = await Promise.all([
+      db.collection('categories').get(),
+      db.collection('vehicles').where('status', '==', 'PUBLISHED').get(),
+    ]);
+
+    const counts = {};
+    for (const d of vSnap.docs) {
+      const cId = d.data().categoryId;
+      if (cId) counts[cId] = (counts[cId] || 0) + 1;
+    }
+
+    const allCats = serializeSnap(catSnap).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || (a.name || '').localeCompare(b.name || ''));
+    const filtered = includeInactive ? allCats : allCats.filter((c) => c.isActive !== false && !c.parentId);
+
+    const result = filtered.map((c) => ({
+      ...c,
+      subcategories: allCats.filter((sub) => sub.parentId === c.id && (includeInactive || sub.isActive !== false)),
+      _count: { vehicles: counts[c.id] || 0 },
+    }));
+    res.json(result);
   } catch (error) {
     console.error('[Taxonomy] getCategories error:', error);
     res.status(500).json({ error: 'Failed to load categories' });
@@ -29,25 +36,29 @@ exports.getCategories = async (req, res) => {
 exports.createCategory = async (req, res) => {
   try {
     const { name, slug, icon, description, parentId, sortOrder, isActive } = req.body;
-    if (!name || String(name).trim().length < 2) {
-      return res.status(400).json({ error: 'Category name is required' });
-    }
+    if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'Category name is required' });
     const cleanSlug = slugify(slug || name);
-    const cat = await prisma.vehicleCategory.create({
-      data: {
-        name: String(name).trim(),
-        slug: cleanSlug,
-        icon: icon || 'Car',
-        description: description || null,
-        parentId: parentId || null,
-        sortOrder: Number(sortOrder) || 0,
-        isActive: isActive !== false,
-      },
-    });
-    await recordAuditLog({ req, action: 'CREATE_CATEGORY', entityType: 'VehicleCategory', entityId: cat.id, details: { name: cat.name } });
+    const existing = await db.collection('categories').where('slug', '==', cleanSlug).limit(1).get();
+    if (!existing.empty) return res.status(409).json({ error: 'Category slug already exists' });
+
+    const now = new Date().toISOString();
+    const id = newId();
+    const cat = {
+      id,
+      name: String(name).trim(),
+      slug: cleanSlug,
+      icon: icon || 'Car',
+      description: description || null,
+      parentId: parentId || null,
+      sortOrder: Number(sortOrder) || 0,
+      isActive: isActive !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.collection('categories').doc(id).set(cat);
+    await recordAuditLog({ req, action: 'CREATE_CATEGORY', entityType: 'VehicleCategory', entityId: id, details: { name: cat.name } });
     res.status(201).json(cat);
-  } catch (error) {
-    if (error.code === 'P2002') return res.status(409).json({ error: 'Category slug already exists' });
+  } catch {
     res.status(500).json({ error: 'Failed to create category' });
   }
 };
@@ -56,21 +67,19 @@ exports.updateCategory = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, slug, icon, description, parentId, sortOrder, isActive } = req.body;
-    const cat = await prisma.vehicleCategory.update({
-      where: { id },
-      data: {
-        ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(slug !== undefined ? { slug: slugify(slug) } : {}),
-        ...(icon !== undefined ? { icon } : {}),
-        ...(description !== undefined ? { description } : {}),
-        ...(parentId !== undefined ? { parentId: parentId || null } : {}),
-        ...(sortOrder !== undefined ? { sortOrder: Number(sortOrder) } : {}),
-        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
-      },
-    });
-    await recordAuditLog({ req, action: 'UPDATE_CATEGORY', entityType: 'VehicleCategory', entityId: cat.id });
-    res.json(cat);
-  } catch (error) {
+    const updates = { updatedAt: new Date().toISOString() };
+    if (name !== undefined) updates.name = String(name).trim();
+    if (slug !== undefined) updates.slug = slugify(slug);
+    if (icon !== undefined) updates.icon = icon;
+    if (description !== undefined) updates.description = description;
+    if (parentId !== undefined) updates.parentId = parentId || null;
+    if (sortOrder !== undefined) updates.sortOrder = Number(sortOrder);
+    if (isActive !== undefined) updates.isActive = Boolean(isActive);
+
+    await db.collection('categories').doc(id).update(updates);
+    await recordAuditLog({ req, action: 'UPDATE_CATEGORY', entityType: 'VehicleCategory', entityId: id });
+    res.json({ id, ...updates });
+  } catch {
     res.status(500).json({ error: 'Failed to update category' });
   }
 };
@@ -78,14 +87,12 @@ exports.updateCategory = async (req, res) => {
 exports.deleteCategory = async (req, res) => {
   try {
     const { id } = req.params;
-    const count = await prisma.vehicle.count({ where: { categoryId: id } });
-    if (count > 0) {
-      return res.status(400).json({ error: `Cannot delete category with ${count} linked vehicles. Deactivate it instead.` });
-    }
-    await prisma.vehicleCategory.delete({ where: { id } });
+    const linked = await db.collection('vehicles').where('categoryId', '==', id).limit(1).get();
+    if (!linked.empty) return res.status(400).json({ error: 'Cannot delete category with linked vehicles. Deactivate it instead.' });
+    await db.collection('categories').doc(id).delete();
     await recordAuditLog({ req, action: 'DELETE_CATEGORY', entityType: 'VehicleCategory', entityId: id });
     res.json({ message: 'Category deleted' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete category' });
   }
 };
@@ -93,23 +100,29 @@ exports.deleteCategory = async (req, res) => {
 // ==================== BRANDS ====================
 exports.getBrands = async (req, res) => {
   try {
-    const where = {};
-    if (req.query.all !== 'true') where.isActive = true;
-    if (req.query.popular === 'true') where.isPopular = true;
+    const [bSnap, vSnap, mSnap] = await Promise.all([
+      db.collection('brands').get(),
+      db.collection('vehicles').where('status', '==', 'PUBLISHED').get(),
+      db.collection('models').get(),
+    ]);
 
-    const brands = await prisma.vehicleBrand.findMany({
-      where,
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      include: {
-        _count: {
-          select: {
-            models: true,
-            vehicles: { where: { status: 'PUBLISHED' } },
-          },
-        },
-      },
-    });
-    res.json(brands);
+    const vCounts = {};
+    for (const d of vSnap.docs) {
+      const bId = d.data().brandId;
+      if (bId) vCounts[bId] = (vCounts[bId] || 0) + 1;
+    }
+    const mCounts = {};
+    for (const d of mSnap.docs) {
+      const bId = d.data().brandId;
+      if (bId) mCounts[bId] = (mCounts[bId] || 0) + 1;
+    }
+
+    let brands = serializeSnap(bSnap);
+    if (req.query.all !== 'true') brands = brands.filter((b) => b.isActive !== false);
+    if (req.query.popular === 'true') brands = brands.filter((b) => b.isPopular);
+    brands.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || (a.name || '').localeCompare(b.name || ''));
+
+    res.json(brands.map((b) => ({ ...b, _count: { models: mCounts[b.id] || 0, vehicles: vCounts[b.id] || 0 } })));
   } catch (error) {
     console.error('[Taxonomy] getBrands error:', error);
     res.status(500).json({ error: 'Failed to load brands' });
@@ -119,23 +132,28 @@ exports.getBrands = async (req, res) => {
 exports.createBrand = async (req, res) => {
   try {
     const { name, slug, logo, isPopular, sortOrder, isActive } = req.body;
-    if (!name || String(name).trim().length < 2) {
-      return res.status(400).json({ error: 'Brand name is required' });
-    }
-    const brand = await prisma.vehicleBrand.create({
-      data: {
-        name: String(name).trim(),
-        slug: slugify(slug || name),
-        logo: logo || null,
-        isPopular: Boolean(isPopular),
-        sortOrder: Number(sortOrder) || 0,
-        isActive: isActive !== false,
-      },
-    });
-    await recordAuditLog({ req, action: 'CREATE_BRAND', entityType: 'VehicleBrand', entityId: brand.id, details: { name: brand.name } });
+    if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'Brand name is required' });
+    const cleanSlug = slugify(slug || name);
+    const existing = await db.collection('brands').where('slug', '==', cleanSlug).limit(1).get();
+    if (!existing.empty) return res.status(409).json({ error: 'Brand already exists' });
+
+    const now = new Date().toISOString();
+    const id = newId();
+    const brand = {
+      id,
+      name: String(name).trim(),
+      slug: cleanSlug,
+      logo: logo || null,
+      isPopular: Boolean(isPopular),
+      sortOrder: Number(sortOrder) || 0,
+      isActive: isActive !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.collection('brands').doc(id).set(brand);
+    await recordAuditLog({ req, action: 'CREATE_BRAND', entityType: 'VehicleBrand', entityId: id, details: { name: brand.name } });
     res.status(201).json(brand);
-  } catch (error) {
-    if (error.code === 'P2002') return res.status(409).json({ error: 'Brand already exists' });
+  } catch {
     res.status(500).json({ error: 'Failed to create brand' });
   }
 };
@@ -144,20 +162,18 @@ exports.updateBrand = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, slug, logo, isPopular, sortOrder, isActive } = req.body;
-    const brand = await prisma.vehicleBrand.update({
-      where: { id },
-      data: {
-        ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(slug !== undefined ? { slug: slugify(slug) } : {}),
-        ...(logo !== undefined ? { logo } : {}),
-        ...(isPopular !== undefined ? { isPopular: Boolean(isPopular) } : {}),
-        ...(sortOrder !== undefined ? { sortOrder: Number(sortOrder) } : {}),
-        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
-      },
-    });
-    await recordAuditLog({ req, action: 'UPDATE_BRAND', entityType: 'VehicleBrand', entityId: brand.id });
-    res.json(brand);
-  } catch (error) {
+    const updates = { updatedAt: new Date().toISOString() };
+    if (name !== undefined) updates.name = String(name).trim();
+    if (slug !== undefined) updates.slug = slugify(slug);
+    if (logo !== undefined) updates.logo = logo;
+    if (isPopular !== undefined) updates.isPopular = Boolean(isPopular);
+    if (sortOrder !== undefined) updates.sortOrder = Number(sortOrder);
+    if (isActive !== undefined) updates.isActive = Boolean(isActive);
+
+    await db.collection('brands').doc(id).update(updates);
+    await recordAuditLog({ req, action: 'UPDATE_BRAND', entityType: 'VehicleBrand', entityId: id });
+    res.json({ id, ...updates });
+  } catch {
     res.status(500).json({ error: 'Failed to update brand' });
   }
 };
@@ -165,14 +181,12 @@ exports.updateBrand = async (req, res) => {
 exports.deleteBrand = async (req, res) => {
   try {
     const { id } = req.params;
-    const count = await prisma.vehicle.count({ where: { brandId: id } });
-    if (count > 0) {
-      return res.status(400).json({ error: `Cannot delete brand with ${count} linked vehicles. Deactivate it instead.` });
-    }
-    await prisma.vehicleBrand.delete({ where: { id } });
+    const linked = await db.collection('vehicles').where('brandId', '==', id).limit(1).get();
+    if (!linked.empty) return res.status(400).json({ error: 'Cannot delete brand with linked vehicles. Deactivate it instead.' });
+    await db.collection('brands').doc(id).delete();
     await recordAuditLog({ req, action: 'DELETE_BRAND', entityType: 'VehicleBrand', entityId: id });
     res.json({ message: 'Brand deleted' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete brand' });
   }
 };
@@ -181,21 +195,23 @@ exports.deleteBrand = async (req, res) => {
 exports.getModels = async (req, res) => {
   try {
     const { brandId, brandSlug, categoryId, all } = req.query;
-    const where = {};
-    if (all !== 'true') where.isActive = true;
-    if (brandId) where.brandId = brandId;
-    if (categoryId) where.categoryId = categoryId;
-    if (brandSlug) where.brand = { slug: brandSlug };
+    const [mSnap, bSnap] = await Promise.all([db.collection('models').get(), db.collection('brands').get()]);
 
-    const models = await prisma.vehicleModel.findMany({
-      where,
-      orderBy: [{ name: 'asc' }],
-      include: {
-        brand: { select: { id: true, name: true, slug: true } },
-        category: { select: { id: true, name: true, slug: true } },
-      },
-    });
-    res.json(models);
+    const brandMap = new Map();
+    let resolvedBrandId = brandId || null;
+    for (const d of bSnap.docs) {
+      const b = { id: d.id, name: d.data().name, slug: d.data().slug };
+      brandMap.set(d.id, b);
+      if (brandSlug && b.slug === brandSlug) resolvedBrandId = d.id;
+    }
+
+    let models = serializeSnap(mSnap);
+    if (all !== 'true') models = models.filter((m) => m.isActive !== false);
+    if (resolvedBrandId) models = models.filter((m) => m.brandId === resolvedBrandId);
+    if (categoryId) models = models.filter((m) => m.categoryId === categoryId);
+    models.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+    res.json(models.map((m) => ({ ...m, brand: brandMap.get(m.brandId) || null })));
   } catch (error) {
     console.error('[Taxonomy] getModels error:', error);
     res.status(500).json({ error: 'Failed to load models' });
@@ -205,23 +221,27 @@ exports.getModels = async (req, res) => {
 exports.createModel = async (req, res) => {
   try {
     const { brandId, categoryId, name, slug, isActive } = req.body;
-    if (!brandId || !name) {
-      return res.status(400).json({ error: 'Brand and model name are required' });
-    }
-    const model = await prisma.vehicleModel.create({
-      data: {
-        brandId,
-        categoryId: categoryId || null,
-        name: String(name).trim(),
-        slug: slugify(slug || name),
-        isActive: isActive !== false,
-      },
-      include: { brand: { select: { id: true, name: true } } },
-    });
-    await recordAuditLog({ req, action: 'CREATE_MODEL', entityType: 'VehicleModel', entityId: model.id, details: { name: model.name } });
+    if (!brandId || !name) return res.status(400).json({ error: 'Brand and model name are required' });
+    const cleanSlug = slugify(slug || name);
+    const existing = await db.collection('models').where('brandId', '==', brandId).where('slug', '==', cleanSlug).limit(1).get();
+    if (!existing.empty) return res.status(409).json({ error: 'Model already exists for this brand' });
+
+    const now = new Date().toISOString();
+    const id = newId();
+    const model = {
+      id,
+      brandId,
+      categoryId: categoryId || null,
+      name: String(name).trim(),
+      slug: cleanSlug,
+      isActive: isActive !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.collection('models').doc(id).set(model);
+    await recordAuditLog({ req, action: 'CREATE_MODEL', entityType: 'VehicleModel', entityId: id, details: { name: model.name } });
     res.status(201).json(model);
-  } catch (error) {
-    if (error.code === 'P2002') return res.status(409).json({ error: 'Model already exists for this brand' });
+  } catch {
     res.status(500).json({ error: 'Failed to create model' });
   }
 };
@@ -230,19 +250,17 @@ exports.updateModel = async (req, res) => {
   try {
     const { id } = req.params;
     const { brandId, categoryId, name, slug, isActive } = req.body;
-    const model = await prisma.vehicleModel.update({
-      where: { id },
-      data: {
-        ...(brandId !== undefined ? { brandId } : {}),
-        ...(categoryId !== undefined ? { categoryId: categoryId || null } : {}),
-        ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(slug !== undefined ? { slug: slugify(slug) } : {}),
-        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
-      },
-    });
-    await recordAuditLog({ req, action: 'UPDATE_MODEL', entityType: 'VehicleModel', entityId: model.id });
-    res.json(model);
-  } catch (error) {
+    const updates = { updatedAt: new Date().toISOString() };
+    if (brandId !== undefined) updates.brandId = brandId;
+    if (categoryId !== undefined) updates.categoryId = categoryId || null;
+    if (name !== undefined) updates.name = String(name).trim();
+    if (slug !== undefined) updates.slug = slugify(slug);
+    if (isActive !== undefined) updates.isActive = Boolean(isActive);
+
+    await db.collection('models').doc(id).update(updates);
+    await recordAuditLog({ req, action: 'UPDATE_MODEL', entityType: 'VehicleModel', entityId: id });
+    res.json({ id, ...updates });
+  } catch {
     res.status(500).json({ error: 'Failed to update model' });
   }
 };
@@ -250,10 +268,10 @@ exports.updateModel = async (req, res) => {
 exports.deleteModel = async (req, res) => {
   try {
     const { id } = req.params;
-    await prisma.vehicleModel.delete({ where: { id } });
+    await db.collection('models').doc(id).delete();
     await recordAuditLog({ req, action: 'DELETE_MODEL', entityType: 'VehicleModel', entityId: id });
     res.json({ message: 'Model deleted' });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to delete model' });
   }
 };

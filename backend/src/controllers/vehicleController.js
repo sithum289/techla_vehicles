@@ -1,5 +1,12 @@
 const crypto = require('crypto');
-const prisma = require('../db');
+const { db, FieldValue } = require('../firebase');
+const {
+  newId,
+  serializeDoc,
+  serializeSnap,
+  getNextSequence,
+  getCollectionMap,
+} = require('../utils/firestoreHelpers');
 const {
   SRI_LANKA_DISTRICTS,
   FUEL_TYPES,
@@ -12,18 +19,6 @@ const {
 const { cleanPhone, isValidSriLankanPhone } = require('../utils/validators');
 const { createNotification } = require('../utils/notifications');
 const { recordAuditLog } = require('../utils/audit');
-
-const CARD_INCLUDE = {
-  category: { select: { id: true, name: true, slug: true } },
-  brand: { select: { id: true, name: true, slug: true } },
-  model: { select: { id: true, name: true, slug: true } },
-  dealer: { select: { id: true, businessName: true, slug: true, isVerified: true, logo: true } },
-  images: {
-    orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-    take: 1,
-    select: { id: true, url: true, isPrimary: true },
-  },
-};
 
 function validateImagesPayload(images, maxAllowed) {
   if (!Array.isArray(images)) return { valid: true, normalized: [] };
@@ -61,32 +56,45 @@ function validateImagesPayload(images, maxAllowed) {
   return { valid: true, normalized };
 }
 
+async function hydrateVehicleCards(vehicles, { catMap, brandMap, modelMap, dealerMap }) {
+  return Promise.all(
+    vehicles.map(async (v) => {
+      const idNum = Number(v.id);
+      let images = [];
+      if (v.primaryImage) {
+        images = [{ id: 'primary', url: v.primaryImage, isPrimary: true }];
+      } else {
+        const imgSnap = await db.collection('vehicleImages').where('vehicleId', '==', idNum).get();
+        const sorted = serializeSnap(imgSnap).sort(
+          (a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0) || (a.sortOrder || 0) - (b.sortOrder || 0)
+        );
+        images = sorted.slice(0, 1);
+      }
+
+      const cat = catMap.get(v.categoryId);
+      const br = brandMap.get(v.brandId);
+      const md = v.modelId ? modelMap.get(v.modelId) : null;
+      const dl = v.dealerId ? dealerMap.get(v.dealerId) : null;
+
+      return {
+        ...v,
+        id: idNum,
+        category: cat ? { id: cat.id, name: cat.name, slug: cat.slug } : null,
+        brand: br ? { id: br.id, name: br.name, slug: br.slug } : null,
+        model: md ? { id: md.id, name: md.name, slug: md.slug } : null,
+        dealer: dl
+          ? { id: dl.id, businessName: dl.businessName, slug: dl.slug, isVerified: Boolean(dl.isVerified), logo: dl.logo || null }
+          : null,
+        images,
+      };
+    })
+  );
+}
+
 exports.getMeta = async (req, res) => {
   try {
-    const settings = await prisma.websiteSetting.findUnique({
-      where: { id: 'global_settings' },
-      select: {
-        siteName: true,
-        siteUrl: true,
-        tagline: true,
-        hotlinePhone: true,
-        whatsappNumber: true,
-        supportEmail: true,
-        address: true,
-        maxImagesFree: true,
-        defaultAdDurationDays: true,
-        requireAdApproval: true,
-        enableBankTransfer: true,
-        bankName: true,
-        bankAccountName: true,
-        bankAccountNumber: true,
-        bankBranch: true,
-        bankInstructions: true,
-        seoTitle: true,
-        seoDescription: true,
-      },
-    });
-
+    const doc = await db.collection('websiteSettings').doc('global_settings').get();
+    const s = doc.exists ? doc.data() : {};
     res.json({
       districts: SRI_LANKA_DISTRICTS,
       fuelTypes: FUEL_TYPES,
@@ -94,7 +102,26 @@ exports.getMeta = async (req, res) => {
       conditions: CONDITIONS,
       bodyTypes: BODY_TYPES,
       importStatuses: IMPORT_STATUSES,
-      settings: settings || {},
+      settings: {
+        siteName: s.siteName || 'Techla Vehicles',
+        siteUrl: s.siteUrl || 'https://techlavehicles.techla.lk',
+        tagline: s.tagline || "Sri Lanka's Trusted Vehicle Classified Marketplace",
+        hotlinePhone: s.hotlinePhone || '+94 75 640 4100',
+        whatsappNumber: s.whatsappNumber || '94756404100',
+        supportEmail: s.supportEmail || 'vehicles@techla.lk',
+        address: s.address || 'Colombo & Matale, Sri Lanka',
+        maxImagesFree: s.maxImagesFree || 5,
+        defaultAdDurationDays: s.defaultAdDurationDays || 30,
+        requireAdApproval: s.requireAdApproval !== false,
+        enableBankTransfer: s.enableBankTransfer !== false,
+        bankName: s.bankName || '',
+        bankAccountName: s.bankAccountName || '',
+        bankAccountNumber: s.bankAccountNumber || '',
+        bankBranch: s.bankBranch || '',
+        bankInstructions: s.bankInstructions || '',
+        seoTitle: s.seoTitle || '',
+        seoDescription: s.seoDescription || '',
+      },
     });
   } catch (error) {
     console.error('[Vehicles] getMeta error:', error);
@@ -104,61 +131,59 @@ exports.getMeta = async (req, res) => {
 
 exports.getHomepageData = async (req, res) => {
   try {
-    const publishedWhere = { status: 'PUBLISHED' };
-    const [
-      featuredVehicles,
-      latestVehicles,
-      categories,
-      popularBrands,
-      districtCountsRaw,
-      totalPublished,
-      totalDealers,
-    ] = await Promise.all([
-      prisma.vehicle.findMany({
-        where: { ...publishedWhere, OR: [{ isFeatured: true }, { isHomepage: true }, { isTopAd: true }] },
-        orderBy: [{ isTopAd: 'desc' }, { isHomepage: 'desc' }, { isFeatured: 'desc' }, { createdAt: 'desc' }],
-        take: 8,
-        include: CARD_INCLUDE,
-      }),
-      prisma.vehicle.findMany({
-        where: publishedWhere,
-        orderBy: [{ lastBumpedAt: 'desc' }, { createdAt: 'desc' }],
-        take: 12,
-        include: CARD_INCLUDE,
-      }),
-      prisma.vehicleCategory.findMany({
-        where: { isActive: true, parentId: null },
-        orderBy: { sortOrder: 'asc' },
-        include: {
-          _count: { select: { vehicles: { where: publishedWhere } } },
-        },
-      }),
-      prisma.vehicleBrand.findMany({
-        where: { isActive: true, isPopular: true },
-        orderBy: { sortOrder: 'asc' },
-        take: 12,
-        include: {
-          _count: { select: { vehicles: { where: publishedWhere } } },
-        },
-      }),
-      prisma.vehicle.groupBy({
-        by: ['district'],
-        where: publishedWhere,
-        _count: { _all: true },
-      }),
-      prisma.vehicle.count({ where: publishedWhere }),
-      prisma.dealer.count({ where: { status: 'APPROVED' } }),
+    const [vSnap, catMap, brandMap, modelMap, dealerMap] = await Promise.all([
+      db.collection('vehicles').where('status', '==', 'PUBLISHED').get(),
+      getCollectionMap('categories'),
+      getCollectionMap('brands'),
+      getCollectionMap('models'),
+      getCollectionMap('dealers'),
     ]);
 
-    const districtMap = {};
-    for (const row of districtCountsRaw) {
-      districtMap[row.district] = row._count._all;
+    const published = serializeSnap(vSnap);
+    const catCounts = {};
+    const brandCounts = {};
+    const districtCounts = {};
+
+    for (const v of published) {
+      if (v.categoryId) catCounts[v.categoryId] = (catCounts[v.categoryId] || 0) + 1;
+      if (v.brandId) brandCounts[v.brandId] = (brandCounts[v.brandId] || 0) + 1;
+      if (v.district) districtCounts[v.district] = (districtCounts[v.district] || 0) + 1;
     }
 
-    const districts = SRI_LANKA_DISTRICTS.map((name) => ({
-      name,
-      count: districtMap[name] || 0,
-    }));
+    const featuredRaw = published
+      .filter((v) => v.isFeatured || v.isHomepage || v.isTopAd)
+      .sort(
+        (a, b) =>
+          (b.isTopAd ? 1 : 0) - (a.isTopAd ? 1 : 0) ||
+          (b.isHomepage ? 1 : 0) - (a.isHomepage ? 1 : 0) ||
+          (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) ||
+          new Date(b.createdAt) - new Date(a.createdAt)
+      )
+      .slice(0, 8);
+
+    const latestRaw = [...published]
+      .sort((a, b) => new Date(b.lastBumpedAt || b.createdAt) - new Date(a.lastBumpedAt || a.createdAt))
+      .slice(0, 12);
+
+    const maps = { catMap, brandMap, modelMap, dealerMap };
+    const [featuredVehicles, latestVehicles] = await Promise.all([
+      hydrateVehicleCards(featuredRaw, maps),
+      hydrateVehicleCards(latestRaw, maps),
+    ]);
+
+    const categories = [...catMap.values()]
+      .filter((c) => c.isActive !== false && !c.parentId)
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+      .map((c) => ({ ...c, _count: { vehicles: catCounts[c.id] || 0 } }));
+
+    const popularBrands = [...brandMap.values()]
+      .filter((b) => b.isActive !== false && b.isPopular)
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+      .slice(0, 12)
+      .map((b) => ({ ...b, _count: { vehicles: brandCounts[b.id] || 0 } }));
+
+    const districts = SRI_LANKA_DISTRICTS.map((name) => ({ name, count: districtCounts[name] || 0 }));
+    const totalDealers = [...dealerMap.values()].filter((d) => d.status === 'APPROVED').length;
 
     res.json({
       featuredVehicles,
@@ -167,7 +192,7 @@ exports.getHomepageData = async (req, res) => {
       popularBrands,
       districts,
       stats: {
-        totalPublished,
+        totalPublished: published.length,
         totalDealers,
       },
     });
@@ -203,88 +228,92 @@ exports.searchVehicles = async (req, res) => {
 
     const take = Math.min(48, Math.max(1, Number(limit) || 16));
     const currentPage = Math.max(1, Number(page) || 1);
-    const skip = (currentPage - 1) * take;
 
-    const where = { status: 'PUBLISHED' };
+    const [vSnap, catMap, brandMap, modelMap, dealerMap] = await Promise.all([
+      db.collection('vehicles').where('status', '==', 'PUBLISHED').get(),
+      getCollectionMap('categories'),
+      getCollectionMap('brands'),
+      getCollectionMap('models'),
+      getCollectionMap('dealers'),
+    ]);
 
-    if (q && String(q).trim()) {
-      const term = String(q).trim();
-      where.OR = [
-        { title: { contains: term, mode: 'insensitive' } },
-        { description: { contains: term, mode: 'insensitive' } },
-        { variant: { contains: term, mode: 'insensitive' } },
-        { customModel: { contains: term, mode: 'insensitive' } },
-        { district: { contains: term, mode: 'insensitive' } },
-        { city: { contains: term, mode: 'insensitive' } },
-        { brand: { name: { contains: term, mode: 'insensitive' } } },
-        { model: { name: { contains: term, mode: 'insensitive' } } },
-        { category: { name: { contains: term, mode: 'insensitive' } } },
-      ];
-    }
+    let items = serializeSnap(vSnap);
 
     if (category) {
-      where.category = { OR: [{ id: category }, { slug: category }] };
+      const cat = [...catMap.values()].find((c) => c.id === category || c.slug === category);
+      items = cat ? items.filter((v) => v.categoryId === cat.id) : [];
     }
     if (brand) {
-      where.brand = { OR: [{ id: brand }, { slug: brand }] };
+      const br = [...brandMap.values()].find((b) => b.id === brand || b.slug === brand);
+      items = br ? items.filter((v) => v.brandId === br.id) : [];
     }
     if (model) {
-      where.model = { OR: [{ id: model }, { slug: model }] };
+      const md = [...modelMap.values()].find((m) => m.id === model || m.slug === model);
+      items = md ? items.filter((v) => v.modelId === md.id) : [];
     }
-    if (minPrice || maxPrice) {
-      where.price = {};
-      if (minPrice && !isNaN(Number(minPrice))) where.price.gte = Number(minPrice);
-      if (maxPrice && !isNaN(Number(maxPrice))) where.price.lte = Number(maxPrice);
-    }
-    if (minYear || maxYear) {
-      where.manufacturingYear = {};
-      if (minYear && !isNaN(Number(minYear))) where.manufacturingYear.gte = Number(minYear);
-      if (maxYear && !isNaN(Number(maxYear))) where.manufacturingYear.lte = Number(maxYear);
-    }
-    if (maxMileage && !isNaN(Number(maxMileage))) {
-      where.mileage = { lte: Number(maxMileage) };
-    }
-    if (fuelType) where.fuelType = fuelType;
-    if (transmission) where.transmission = transmission;
-    if (district) where.district = district;
-    if (sellerType && ['INDIVIDUAL', 'DEALER'].includes(sellerType)) where.sellerType = sellerType;
-    if (condition) where.condition = condition;
-    if (featured === 'true') where.isFeatured = true;
-    if (dealerId) where.dealerId = dealerId;
+    if (minPrice && !isNaN(Number(minPrice))) items = items.filter((v) => Number(v.price) >= Number(minPrice));
+    if (maxPrice && !isNaN(Number(maxPrice))) items = items.filter((v) => Number(v.price) <= Number(maxPrice));
+    if (minYear && !isNaN(Number(minYear))) items = items.filter((v) => Number(v.manufacturingYear) >= Number(minYear));
+    if (maxYear && !isNaN(Number(maxYear))) items = items.filter((v) => Number(v.manufacturingYear) <= Number(maxYear));
+    if (maxMileage && !isNaN(Number(maxMileage))) items = items.filter((v) => v.mileage != null && Number(v.mileage) <= Number(maxMileage));
+    if (fuelType) items = items.filter((v) => v.fuelType === fuelType);
+    if (transmission) items = items.filter((v) => v.transmission === transmission);
+    if (district) items = items.filter((v) => v.district === district);
+    if (sellerType && ['INDIVIDUAL', 'DEALER'].includes(sellerType)) items = items.filter((v) => v.sellerType === sellerType);
+    if (condition) items = items.filter((v) => v.condition === condition);
+    if (featured === 'true') items = items.filter((v) => Boolean(v.isFeatured));
+    if (dealerId) items = items.filter((v) => v.dealerId === dealerId);
 
-    let orderBy;
+    if (q && String(q).trim()) {
+      const term = String(q).trim().toLowerCase();
+      items = items.filter((v) => {
+        const bName = (brandMap.get(v.brandId)?.name || '').toLowerCase();
+        const mName = (v.modelId ? modelMap.get(v.modelId)?.name || '' : '').toLowerCase();
+        const cName = (catMap.get(v.categoryId)?.name || '').toLowerCase();
+        return (
+          (v.title || '').toLowerCase().includes(term) ||
+          (v.description || '').toLowerCase().includes(term) ||
+          (v.variant || '').toLowerCase().includes(term) ||
+          (v.customModel || '').toLowerCase().includes(term) ||
+          (v.district || '').toLowerCase().includes(term) ||
+          (v.city || '').toLowerCase().includes(term) ||
+          bName.includes(term) ||
+          mName.includes(term) ||
+          cName.includes(term)
+        );
+      });
+    }
+
     switch (sort) {
       case 'oldest':
-        orderBy = [{ createdAt: 'asc' }];
+        items.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
         break;
       case 'price_asc':
-        orderBy = [{ price: 'asc' }, { createdAt: 'desc' }];
+        items.sort((a, b) => Number(a.price) - Number(b.price));
         break;
       case 'price_desc':
-        orderBy = [{ price: 'desc' }, { createdAt: 'desc' }];
+        items.sort((a, b) => Number(b.price) - Number(a.price));
         break;
       case 'year_desc':
-        orderBy = [{ manufacturingYear: 'desc' }, { createdAt: 'desc' }];
+        items.sort((a, b) => Number(b.manufacturingYear) - Number(a.manufacturingYear));
         break;
       case 'newest':
       default:
-        orderBy = [{ isTopAd: 'desc' }, { isFeatured: 'desc' }, { lastBumpedAt: 'desc' }, { createdAt: 'desc' }];
+        items.sort(
+          (a, b) =>
+            (b.isTopAd ? 1 : 0) - (a.isTopAd ? 1 : 0) ||
+            (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) ||
+            new Date(b.lastBumpedAt || b.createdAt) - new Date(a.lastBumpedAt || a.createdAt)
+        );
         break;
     }
 
-    const [items, total] = await Promise.all([
-      prisma.vehicle.findMany({
-        where,
-        orderBy,
-        skip,
-        take,
-        include: CARD_INCLUDE,
-      }),
-      prisma.vehicle.count({ where }),
-    ]);
+    const total = items.length;
+    const sliced = items.slice((currentPage - 1) * take, currentPage * take);
+    const hydrated = await hydrateVehicleCards(sliced, { catMap, brandMap, modelMap, dealerMap });
 
     res.json({
-      items,
+      items: hydrated,
       total,
       page: currentPage,
       limit: take,
@@ -299,75 +328,69 @@ exports.searchVehicles = async (req, res) => {
 exports.getVehicleById = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid vehicle ID' });
-    }
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid vehicle ID' });
 
-    const vehicle = await prisma.vehicle.findUnique({
-      where: { id },
-      include: {
-        category: true,
-        brand: true,
-        model: true,
-        package: { select: { id: true, name: true, slug: true, badgeColor: true } },
-        dealer: {
-          select: {
-            id: true,
-            slug: true,
-            businessName: true,
-            logo: true,
-            contactNumber: true,
-            whatsappNumber: true,
-            district: true,
-            city: true,
-            isVerified: true,
-          },
-        },
-        user: { select: { id: true, name: true, avatar: true, createdAt: true } },
-        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }] },
-        specifications: true,
-      },
-    });
+    const vDoc = await db.collection('vehicles').doc(String(id)).get();
+    if (!vDoc.exists) return res.status(404).json({ error: 'Vehicle advertisement not found' });
+    const v = { ...serializeDoc(vDoc), id };
 
-    if (!vehicle) {
-      return res.status(404).json({ error: 'Vehicle advertisement not found' });
-    }
-
-    const isOwner = req.user && req.user.id === vehicle.userId;
+    const isOwner = req.user && req.user.id === v.userId;
     const isAdmin = req.user && ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(req.user.role);
-    if (vehicle.status !== 'PUBLISHED' && vehicle.status !== 'SOLD' && !isOwner && !isAdmin) {
+    if (v.status !== 'PUBLISHED' && v.status !== 'SOLD' && !isOwner && !isAdmin) {
       return res.status(404).json({ error: 'This advertisement is not currently available' });
     }
 
-    // Increment view counter asynchronously (non-blocking)
     if (!isOwner && !isAdmin) {
-      prisma.vehicle.update({
-        where: { id },
-        data: { viewsCount: { increment: 1 } },
-      }).catch(() => {});
+      db.collection('vehicles').doc(String(id)).update({ viewsCount: FieldValue.increment(1) }).catch(() => {});
     }
 
-    const similar = await prisma.vehicle.findMany({
-      where: {
-        id: { not: id },
-        status: 'PUBLISHED',
-        OR: [{ categoryId: vehicle.categoryId }, { brandId: vehicle.brandId }],
-      },
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: 4,
-      include: CARD_INCLUDE,
-    });
+    const [catDoc, brandDoc, modelDoc, pkgDoc, dealerDoc, userDoc, imgSnap, specSnap, simSnap, catMap, brandMap, modelMap, dealerMap] =
+      await Promise.all([
+        v.categoryId ? db.collection('categories').doc(v.categoryId).get() : null,
+        v.brandId ? db.collection('brands').doc(v.brandId).get() : null,
+        v.modelId ? db.collection('models').doc(v.modelId).get() : null,
+        v.packageId ? db.collection('packages').doc(v.packageId).get() : null,
+        v.dealerId ? db.collection('dealers').doc(v.dealerId).get() : null,
+        v.userId ? db.collection('users').doc(v.userId).get() : null,
+        db.collection('vehicleImages').where('vehicleId', '==', id).get(),
+        db.collection('vehicleSpecifications').where('vehicleId', '==', id).get(),
+        db.collection('vehicles').where('status', '==', 'PUBLISHED').where('categoryId', '==', v.categoryId).limit(6).get(),
+        getCollectionMap('categories'),
+        getCollectionMap('brands'),
+        getCollectionMap('models'),
+        getCollectionMap('dealers'),
+      ]);
+
+    const images = serializeSnap(imgSnap).sort(
+      (a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0) || (a.sortOrder || 0) - (b.sortOrder || 0)
+    );
+    const specifications = serializeSnap(specSnap);
+    const similarRaw = serializeSnap(simSnap)
+      .filter((s) => Number(s.id) !== id)
+      .slice(0, 4);
+    const similar = await hydrateVehicleCards(similarRaw, { catMap, brandMap, modelMap, dealerMap });
 
     let isFavourited = false;
     if (req.user) {
-      const fav = await prisma.favourite.findUnique({
-        where: { userId_vehicleId: { userId: req.user.id, vehicleId: id } },
-      });
-      isFavourited = Boolean(fav);
+      const fSnap = await db.collection('favourites').where('userId', '==', req.user.id).where('vehicleId', '==', id).limit(1).get();
+      isFavourited = !fSnap.empty;
     }
 
+    const u = userDoc && userDoc.exists ? serializeDoc(userDoc) : null;
+    const dl = dealerDoc && dealerDoc.exists ? serializeDoc(dealerDoc) : null;
+
     res.json({
-      vehicle,
+      vehicle: {
+        ...v,
+        category: catDoc && catDoc.exists ? serializeDoc(catDoc) : null,
+        brand: brandDoc && brandDoc.exists ? serializeDoc(brandDoc) : null,
+        model: modelDoc && modelDoc.exists ? serializeDoc(modelDoc) : null,
+        package: pkgDoc && pkgDoc.exists ? serializeDoc(pkgDoc) : null,
+        dealer: dl,
+        user: u ? { id: u.id, name: u.name, avatar: u.avatar || null, createdAt: u.createdAt } : null,
+        images,
+        specifications,
+      },
       similar,
       isFavourited,
     });
@@ -384,9 +407,9 @@ exports.trackContactClick = async (req, res) => {
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid ID' });
 
     if (type === 'phone') {
-      await prisma.vehicle.update({ where: { id }, data: { phoneClicks: { increment: 1 } } });
+      await db.collection('vehicles').doc(String(id)).update({ phoneClicks: FieldValue.increment(1) });
     } else if (type === 'whatsapp') {
-      await prisma.vehicle.update({ where: { id }, data: { whatsappClicks: { increment: 1 } } });
+      await db.collection('vehicles').doc(String(id)).update({ whatsappClicks: FieldValue.increment(1) });
     }
     res.json({ ok: true });
   } catch {
@@ -438,20 +461,14 @@ exports.createVehicle = async (req, res) => {
       bankSlipUrl,
     } = body;
 
-    if (!categoryId || !brandId) {
-      return res.status(400).json({ error: 'Vehicle category and brand are required' });
-    }
+    if (!categoryId || !brandId) return res.status(400).json({ error: 'Vehicle category and brand are required' });
     const yearNum = Number(manufacturingYear);
     if (!yearNum || yearNum < 1950 || yearNum > new Date().getFullYear() + 1) {
       return res.status(400).json({ error: 'Valid manufacturing year is required' });
     }
     const priceNum = Number(price);
-    if (!priceNum || priceNum < 10000) {
-      return res.status(400).json({ error: 'Please enter a valid price in LKR' });
-    }
-    if (!fuelType || !transmission) {
-      return res.status(400).json({ error: 'Fuel type and transmission are required' });
-    }
+    if (!priceNum || priceNum < 10000) return res.status(400).json({ error: 'Please enter a valid price in LKR' });
+    if (!fuelType || !transmission) return res.status(400).json({ error: 'Fuel type and transmission are required' });
     if (!description || String(description).trim().length < 15) {
       return res.status(400).json({ error: 'Please provide a vehicle description (at least 15 characters)' });
     }
@@ -459,38 +476,29 @@ exports.createVehicle = async (req, res) => {
     if (!cleanContact || !isValidSriLankanPhone(cleanContact)) {
       return res.status(400).json({ error: 'Valid Sri Lankan contact number is required' });
     }
-    if (!district || !city) {
-      return res.status(400).json({ error: 'District and city/town are required' });
-    }
+    if (!district || !city) return res.status(400).json({ error: 'District and city/town are required' });
 
-    // Resolve package (never trust client price!)
-    let selectedPkg = null;
-    if (packageId) {
-      selectedPkg = await prisma.advertisementPackage.findFirst({
-        where: { id: packageId, isActive: true },
-      });
-    }
-    if (!selectedPkg) {
-      selectedPkg = await prisma.advertisementPackage.findFirst({
-        where: { slug: 'free', isActive: true },
-      });
-    }
-    if (!selectedPkg) {
-      return res.status(400).json({ error: 'Selected advertisement package is unavailable' });
-    }
+    const pkgSnap = await db.collection('packages').where('isActive', '==', true).get();
+    const activePkgs = serializeSnap(pkgSnap);
+    const selectedPkg =
+      activePkgs.find((p) => p.id === packageId) || activePkgs.find((p) => p.slug === 'free') || activePkgs[0];
+    if (!selectedPkg) return res.status(400).json({ error: 'Selected advertisement package is unavailable' });
 
     const imgCheck = validateImagesPayload(images, selectedPkg.maxImages || 5);
-    if (!imgCheck.valid) {
-      return res.status(400).json({ error: imgCheck.error });
-    }
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
 
-    const [brand, model, settings] = await Promise.all([
-      prisma.vehicleBrand.findUnique({ where: { id: brandId } }),
-      modelId ? prisma.vehicleModel.findUnique({ where: { id: modelId } }) : null,
-      prisma.websiteSetting.findUnique({ where: { id: 'global_settings' } }),
+    const [brandDoc, modelDoc, settingsDoc, dealerSnap] = await Promise.all([
+      db.collection('brands').doc(brandId).get(),
+      modelId ? db.collection('models').doc(modelId).get() : null,
+      db.collection('websiteSettings').doc('global_settings').get(),
+      db.collection('dealers').where('userId', '==', req.user.id).limit(1).get(),
     ]);
 
-    if (!brand) return res.status(400).json({ error: 'Invalid vehicle brand' });
+    if (!brandDoc.exists) return res.status(400).json({ error: 'Invalid vehicle brand' });
+    const brand = serializeDoc(brandDoc);
+    const model = modelDoc && modelDoc.exists ? serializeDoc(modelDoc) : null;
+    const settings = settingsDoc.exists ? settingsDoc.data() : {};
+    const userDealer = dealerSnap.empty ? null : serializeDoc(dealerSnap.docs[0]);
 
     const computedTitle =
       (title && String(title).trim()) ||
@@ -505,106 +513,129 @@ exports.createVehicle = async (req, res) => {
       title: computedTitle,
     });
 
-    const isFree = selectedPkg.priceLkr === 0;
-    const requireApproval = settings ? settings.requireAdApproval : true;
+    const isFree = Number(selectedPkg.priceLkr) === 0;
+    const requireApproval = settings.requireAdApproval !== false;
     const initialStatus = requireApproval || !isFree ? 'PENDING_APPROVAL' : 'PUBLISHED';
-    const expiresAt = new Date(Date.now() + (selectedPkg.durationDays || 30) * 24 * 60 * 60 * 1000);
-
-    const userDealer = await prisma.dealer.findUnique({ where: { userId: req.user.id } });
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + (selectedPkg.durationDays || 30) * 24 * 60 * 60 * 1000).toISOString();
     const resolvedSellerType = sellerType === 'DEALER' && userDealer ? 'DEALER' : 'INDIVIDUAL';
+    const vehicleId = await getNextSequence('vehicles');
+    const primaryImg = imgCheck.normalized.find((i) => i.isPrimary) || imgCheck.normalized[0] || null;
 
-    const vehicle = await prisma.vehicle.create({
-      data: {
-        slug,
-        title: computedTitle,
-        userId: req.user.id,
-        dealerId: resolvedSellerType === 'DEALER' && userDealer ? userDealer.id : null,
-        categoryId,
-        brandId,
-        modelId: model ? model.id : null,
-        customModel: customModel ? String(customModel).trim() : null,
-        variant: variant ? String(variant).trim() : null,
-        manufacturingYear: yearNum,
-        registrationYear: registrationYear ? Number(registrationYear) : null,
-        condition,
-        mileage: mileage !== undefined && mileage !== '' ? Number(mileage) : null,
-        fuelType,
-        transmission,
-        engineCapacity: engineCapacity ? Number(engineCapacity) : null,
-        bodyType: bodyType || null,
-        exteriorColour: exteriorColour || null,
-        doors: doors ? Number(doors) : null,
-        seats: seats ? Number(seats) : null,
-        price: priceNum,
-        priceType: priceType === 'FIXED' ? 'FIXED' : 'NEGOTIABLE',
-        description: String(description).trim(),
-        registrationNumber: registrationNumber ? String(registrationNumber).trim().toUpperCase() : null,
-        registrationStatus: registrationStatus === 'UNREGISTERED' ? 'UNREGISTERED' : 'REGISTERED',
-        previousOwners: previousOwners !== undefined && previousOwners !== '' ? Number(previousOwners) : null,
-        importStatus: importStatus || null,
-        sellerType: resolvedSellerType,
-        sellerName: String(sellerName || req.user.name || 'Seller').trim(),
-        contactNumber: cleanContact,
-        whatsappNumber: whatsappNumber ? cleanPhone(whatsappNumber) : cleanContact,
-        sellerEmail: sellerEmail || req.user.email,
-        district,
-        city: String(city).trim(),
-        location: location ? String(location).trim() : null,
-        packageId: selectedPkg.id,
-        // Paid perks activate immediately only for free packages or after payment is verified/paid
-        isFeatured: isFree ? selectedPkg.isFeatured : false,
-        isHomepage: isFree ? selectedPkg.isHomepage : false,
-        isTopAd: isFree ? selectedPkg.isTopListing : false,
-        bumpUpsRemaining: isFree ? selectedPkg.bumpUpsCount : 0,
-        expiresAt,
-        status: initialStatus,
-        approvedAt: initialStatus === 'PUBLISHED' ? new Date() : null,
-        images: {
-          create: imgCheck.normalized,
-        },
-        specifications: {
-          create: Array.isArray(specifications)
-            ? specifications
-                .filter((s) => s && s.specKey && s.specValue)
-                .slice(0, 20)
-                .map((s) => ({ specKey: String(s.specKey).trim(), specValue: String(s.specValue).trim() }))
-            : [],
-        },
-      },
-      include: {
-        category: true,
-        brand: true,
-        model: true,
-        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }] },
-        package: true,
-      },
-    });
+    const vehicleRecord = {
+      id: vehicleId,
+      slug,
+      title: computedTitle,
+      userId: req.user.id,
+      dealerId: resolvedSellerType === 'DEALER' && userDealer ? userDealer.id : null,
+      categoryId,
+      brandId,
+      modelId: model ? model.id : null,
+      customModel: customModel ? String(customModel).trim() : null,
+      variant: variant ? String(variant).trim() : null,
+      manufacturingYear: yearNum,
+      registrationYear: registrationYear ? Number(registrationYear) : null,
+      condition,
+      mileage: mileage !== undefined && mileage !== '' ? Number(mileage) : null,
+      fuelType,
+      transmission,
+      engineCapacity: engineCapacity ? Number(engineCapacity) : null,
+      bodyType: bodyType || null,
+      exteriorColour: exteriorColour || null,
+      doors: doors ? Number(doors) : null,
+      seats: seats ? Number(seats) : null,
+      price: priceNum,
+      priceType: priceType === 'FIXED' ? 'FIXED' : 'NEGOTIABLE',
+      description: String(description).trim(),
+      registrationNumber: registrationNumber ? String(registrationNumber).trim().toUpperCase() : null,
+      registrationStatus: registrationStatus === 'UNREGISTERED' ? 'UNREGISTERED' : 'REGISTERED',
+      previousOwners: previousOwners !== undefined && previousOwners !== '' ? Number(previousOwners) : null,
+      importStatus: importStatus || null,
+      sellerType: resolvedSellerType,
+      sellerName: String(sellerName || req.user.name || 'Seller').trim(),
+      contactNumber: cleanContact,
+      whatsappNumber: whatsappNumber ? cleanPhone(whatsappNumber) : cleanContact,
+      sellerEmail: sellerEmail || req.user.email,
+      district,
+      city: String(city).trim(),
+      location: location ? String(location).trim() : null,
+      packageId: selectedPkg.id,
+      primaryImage: primaryImg ? primaryImg.url : null,
+      isFeatured: isFree ? Boolean(selectedPkg.isFeatured) : false,
+      isHomepage: isFree ? Boolean(selectedPkg.isHomepage) : false,
+      isTopAd: isFree ? Boolean(selectedPkg.isTopListing) : false,
+      bumpUpsRemaining: isFree ? Number(selectedPkg.bumpUpsCount || 0) : 0,
+      lastBumpedAt: now,
+      expiresAt,
+      status: initialStatus,
+      rejectionReason: null,
+      approvedAt: initialStatus === 'PUBLISHED' ? now : null,
+      approvedById: null,
+      soldAt: null,
+      viewsCount: 0,
+      phoneClicks: 0,
+      whatsappClicks: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
 
-    // Always create a linked AdvertisementPayment record (Free = Rs. 0 & PAID; Paid = configured priceLkr & PENDING)
+    const batch = db.batch();
+    batch.set(db.collection('vehicles').doc(String(vehicleId)), vehicleRecord);
+
+    const savedImages = [];
+    for (const img of imgCheck.normalized) {
+      const imgId = newId();
+      const rec = { id: imgId, vehicleId, ...img, createdAt: now };
+      batch.set(db.collection('vehicleImages').doc(imgId), rec);
+      savedImages.push(rec);
+    }
+
+    if (Array.isArray(specifications)) {
+      for (const s of specifications.filter((x) => x && x.specKey && x.specValue).slice(0, 20)) {
+        const specId = newId();
+        batch.set(db.collection('vehicleSpecifications').doc(specId), {
+          id: specId,
+          vehicleId,
+          specKey: String(s.specKey).trim(),
+          specValue: String(s.specValue).trim(),
+        });
+      }
+    }
+
+    const paymentId = newId();
     const refCode = `TV-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-    const payment = await prisma.advertisementPayment.create({
-      data: {
-        referenceCode: refCode,
-        userId: req.user.id,
-        vehicleId: vehicle.id,
-        packageId: selectedPkg.id,
-        amountLkr: isFree ? 0 : selectedPkg.priceLkr,
-        paymentMethod: isFree ? 'FREE' : paymentMethod === 'GATEWAY' ? 'GATEWAY' : 'BANK_TRANSFER',
-        status: isFree ? 'PAID' : 'PENDING',
-        bankReference: bankReference || null,
-        bankSlipUrl: bankSlipUrl || null,
-        verifiedAt: isFree ? new Date() : null,
-      },
-    });
+    const paymentRecord = {
+      id: paymentId,
+      referenceCode: refCode,
+      userId: req.user.id,
+      vehicleId,
+      packageId: selectedPkg.id,
+      amountLkr: isFree ? 0 : Number(selectedPkg.priceLkr),
+      currency: 'LKR',
+      paymentMethod: isFree ? 'FREE' : paymentMethod === 'GATEWAY' ? 'GATEWAY' : 'BANK_TRANSFER',
+      gatewayProvider: null,
+      gatewayTransactionId: null,
+      status: isFree ? 'PAID' : 'PENDING',
+      bankSlipUrl: bankSlipUrl || null,
+      bankReference: bankReference || null,
+      notes: null,
+      verifiedById: null,
+      verifiedAt: isFree ? now : null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    batch.set(db.collection('payments').doc(paymentId), paymentRecord);
+
+    await batch.commit();
 
     await createNotification({
       userId: req.user.id,
       title: initialStatus === 'PUBLISHED' ? 'Advertisement Published!' : 'Advertisement Submitted for Review',
       message: isFree
-        ? `Your ad "${vehicle.title}" has been submitted (${initialStatus.replace('_', ' ')}).`
-        : `Your ad "${vehicle.title}" (${selectedPkg.name} - Rs. ${selectedPkg.priceLkr.toLocaleString()}) is awaiting payment verification (${refCode}).`,
+        ? `Your ad "${vehicleRecord.title}" has been submitted (${initialStatus.replace('_', ' ')}).`
+        : `Your ad "${vehicleRecord.title}" (${selectedPkg.name} - Rs. ${Number(selectedPkg.priceLkr).toLocaleString()}) is awaiting payment verification (${refCode}).`,
       type: 'APPROVAL',
-      link: `/dashboard`,
+      link: '/dashboard',
     });
 
     res.status(201).json({
@@ -612,8 +643,8 @@ exports.createVehicle = async (req, res) => {
         initialStatus === 'PUBLISHED'
           ? 'Vehicle advertisement published successfully!'
           : 'Vehicle advertisement submitted and pending review.',
-      vehicle,
-      payment,
+      vehicle: { ...vehicleRecord, brand, model, package: selectedPkg, images: savedImages },
+      payment: paymentRecord,
     });
   } catch (error) {
     console.error('[Vehicles] createVehicle error:', error);
@@ -626,11 +657,9 @@ exports.updateVehicle = async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid vehicle ID' });
 
-    const existing = await prisma.vehicle.findUnique({
-      where: { id },
-      include: { package: true },
-    });
-    if (!existing) return res.status(404).json({ error: 'Advertisement not found' });
+    const doc = await db.collection('vehicles').doc(String(id)).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Advertisement not found' });
+    const existing = serializeDoc(doc);
 
     const isAdmin = ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(req.user.role);
     if (existing.userId !== req.user.id && !isAdmin) {
@@ -638,62 +667,46 @@ exports.updateVehicle = async (req, res) => {
     }
 
     const body = req.body;
-    const maxImages = existing.package?.maxImages || 10;
+    const pkgDoc = existing.packageId ? await db.collection('packages').doc(existing.packageId).get() : null;
+    const maxImages = pkgDoc && pkgDoc.exists ? Number(pkgDoc.data().maxImages || 10) : 10;
 
-    let imagesUpdate = undefined;
+    const now = new Date().toISOString();
+    const updates = { updatedAt: now };
+    const directFields = [
+      'title', 'categoryId', 'brandId', 'modelId', 'customModel', 'variant', 'condition',
+      'fuelType', 'transmission', 'bodyType', 'exteriorColour', 'priceType', 'description',
+      'registrationNumber', 'registrationStatus', 'importStatus', 'sellerName', 'district', 'city', 'location',
+    ];
+    for (const f of directFields) {
+      if (body[f] !== undefined) updates[f] = body[f];
+    }
+    const numFields = ['manufacturingYear', 'registrationYear', 'mileage', 'engineCapacity', 'doors', 'seats', 'price', 'previousOwners'];
+    for (const f of numFields) {
+      if (body[f] !== undefined) updates[f] = body[f] === '' || body[f] === null ? null : Number(body[f]);
+    }
+    if (body.contactNumber !== undefined) updates.contactNumber = cleanPhone(body.contactNumber);
+    if (body.whatsappNumber !== undefined) updates.whatsappNumber = body.whatsappNumber ? cleanPhone(body.whatsappNumber) : null;
+
     if (Array.isArray(body.images)) {
       const check = validateImagesPayload(body.images, maxImages);
       if (!check.valid) return res.status(400).json({ error: check.error });
-      imagesUpdate = {
-        deleteMany: {},
-        create: check.normalized,
-      };
+
+      const oldImgs = await db.collection('vehicleImages').where('vehicleId', '==', id).get();
+      const batch = db.batch();
+      oldImgs.docs.forEach((d) => batch.delete(d.ref));
+      for (const img of check.normalized) {
+        const imgId = newId();
+        batch.set(db.collection('vehicleImages').doc(imgId), { id: imgId, vehicleId: id, ...img, createdAt: now });
+      }
+      const primary = check.normalized.find((i) => i.isPrimary) || check.normalized[0] || null;
+      updates.primaryImage = primary ? primary.url : null;
+      batch.update(db.collection('vehicles').doc(String(id)), updates);
+      await batch.commit();
+    } else {
+      await db.collection('vehicles').doc(String(id)).update(updates);
     }
 
-    const updated = await prisma.vehicle.update({
-      where: { id },
-      data: {
-        ...(body.title !== undefined ? { title: String(body.title).trim() } : {}),
-        ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
-        ...(body.brandId !== undefined ? { brandId: body.brandId } : {}),
-        ...(body.modelId !== undefined ? { modelId: body.modelId || null } : {}),
-        ...(body.customModel !== undefined ? { customModel: body.customModel || null } : {}),
-        ...(body.variant !== undefined ? { variant: body.variant || null } : {}),
-        ...(body.manufacturingYear !== undefined ? { manufacturingYear: Number(body.manufacturingYear) } : {}),
-        ...(body.registrationYear !== undefined ? { registrationYear: body.registrationYear ? Number(body.registrationYear) : null } : {}),
-        ...(body.condition !== undefined ? { condition: body.condition } : {}),
-        ...(body.mileage !== undefined ? { mileage: body.mileage !== '' ? Number(body.mileage) : null } : {}),
-        ...(body.fuelType !== undefined ? { fuelType: body.fuelType } : {}),
-        ...(body.transmission !== undefined ? { transmission: body.transmission } : {}),
-        ...(body.engineCapacity !== undefined ? { engineCapacity: body.engineCapacity ? Number(body.engineCapacity) : null } : {}),
-        ...(body.bodyType !== undefined ? { bodyType: body.bodyType || null } : {}),
-        ...(body.exteriorColour !== undefined ? { exteriorColour: body.exteriorColour || null } : {}),
-        ...(body.doors !== undefined ? { doors: body.doors ? Number(body.doors) : null } : {}),
-        ...(body.seats !== undefined ? { seats: body.seats ? Number(body.seats) : null } : {}),
-        ...(body.price !== undefined ? { price: Number(body.price) } : {}),
-        ...(body.priceType !== undefined ? { priceType: body.priceType } : {}),
-        ...(body.description !== undefined ? { description: String(body.description).trim() } : {}),
-        ...(body.registrationNumber !== undefined ? { registrationNumber: body.registrationNumber || null } : {}),
-        ...(body.registrationStatus !== undefined ? { registrationStatus: body.registrationStatus } : {}),
-        ...(body.previousOwners !== undefined ? { previousOwners: body.previousOwners !== '' ? Number(body.previousOwners) : null } : {}),
-        ...(body.importStatus !== undefined ? { importStatus: body.importStatus || null } : {}),
-        ...(body.sellerName !== undefined ? { sellerName: String(body.sellerName).trim() } : {}),
-        ...(body.contactNumber !== undefined ? { contactNumber: cleanPhone(body.contactNumber) } : {}),
-        ...(body.whatsappNumber !== undefined ? { whatsappNumber: body.whatsappNumber ? cleanPhone(body.whatsappNumber) : null } : {}),
-        ...(body.district !== undefined ? { district: body.district } : {}),
-        ...(body.city !== undefined ? { city: String(body.city).trim() } : {}),
-        ...(body.location !== undefined ? { location: body.location || null } : {}),
-        ...(imagesUpdate ? { images: imagesUpdate } : {}),
-      },
-      include: {
-        category: true,
-        brand: true,
-        model: true,
-        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }] },
-      },
-    });
-
-    res.json({ message: 'Advertisement updated successfully', vehicle: updated });
+    res.json({ message: 'Advertisement updated successfully', vehicle: { ...existing, ...updates, id } });
   } catch (error) {
     console.error('[Vehicles] updateVehicle error:', error);
     res.status(500).json({ error: 'Failed to update advertisement' });
@@ -703,15 +716,30 @@ exports.updateVehicle = async (req, res) => {
 exports.deleteVehicle = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const existing = await prisma.vehicle.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ error: 'Advertisement not found' });
+    const doc = await db.collection('vehicles').doc(String(id)).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Advertisement not found' });
+    const existing = serializeDoc(doc);
 
     const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(req.user.role);
     if (existing.userId !== req.user.id && !isAdmin) {
       return res.status(403).json({ error: 'You can only delete your own advertisements' });
     }
 
-    await prisma.vehicle.delete({ where: { id } });
+    const [imgs, specs, favs, pays] = await Promise.all([
+      db.collection('vehicleImages').where('vehicleId', '==', id).get(),
+      db.collection('vehicleSpecifications').where('vehicleId', '==', id).get(),
+      db.collection('favourites').where('vehicleId', '==', id).get(),
+      db.collection('payments').where('vehicleId', '==', id).get(),
+    ]);
+
+    const batch = db.batch();
+    batch.delete(doc.ref);
+    imgs.docs.forEach((d) => batch.delete(d.ref));
+    specs.docs.forEach((d) => batch.delete(d.ref));
+    favs.docs.forEach((d) => batch.delete(d.ref));
+    pays.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+
     if (isAdmin) {
       await recordAuditLog({ req, action: 'DELETE_VEHICLE', entityType: 'Vehicle', entityId: id, details: { title: existing.title } });
     }
@@ -725,20 +753,19 @@ exports.deleteVehicle = async (req, res) => {
 exports.markAsSold = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const existing = await prisma.vehicle.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ error: 'Advertisement not found' });
+    const doc = await db.collection('vehicles').doc(String(id)).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Advertisement not found' });
+    const existing = serializeDoc(doc);
 
     const isAdmin = ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(req.user.role);
     if (existing.userId !== req.user.id && !isAdmin) {
       return res.status(403).json({ error: 'You can only update your own advertisements' });
     }
 
-    const updated = await prisma.vehicle.update({
-      where: { id },
-      data: { status: 'SOLD', soldAt: new Date() },
-    });
-    res.json({ message: 'Vehicle marked as Sold', vehicle: updated });
-  } catch (error) {
+    const now = new Date().toISOString();
+    await doc.ref.update({ status: 'SOLD', soldAt: now, updatedAt: now });
+    res.json({ message: 'Vehicle marked as Sold', vehicle: { ...existing, id, status: 'SOLD', soldAt: now } });
+  } catch {
     res.status(500).json({ error: 'Failed to mark as sold' });
   }
 };
@@ -746,27 +773,23 @@ exports.markAsSold = async (req, res) => {
 exports.renewVehicle = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const existing = await prisma.vehicle.findUnique({
-      where: { id },
-      include: { package: true },
-    });
-    if (!existing) return res.status(404).json({ error: 'Advertisement not found' });
+    const doc = await db.collection('vehicles').doc(String(id)).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Advertisement not found' });
+    const existing = serializeDoc(doc);
+
     if (existing.userId !== req.user.id && !['SUPER_ADMIN', 'ADMIN'].includes(req.user.role)) {
       return res.status(403).json({ error: 'Not authorized to renew this advertisement' });
     }
 
-    const days = existing.package?.durationDays || 30;
-    const newExpiry = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-    const updated = await prisma.vehicle.update({
-      where: { id },
-      data: {
-        status: existing.status === 'EXPIRED' ? 'PUBLISHED' : existing.status,
-        expiresAt: newExpiry,
-        lastBumpedAt: new Date(),
-      },
-    });
-    res.json({ message: `Advertisement renewed for ${days} days`, vehicle: updated });
-  } catch (error) {
+    const pkgDoc = existing.packageId ? await db.collection('packages').doc(existing.packageId).get() : null;
+    const days = pkgDoc && pkgDoc.exists ? Number(pkgDoc.data().durationDays || 30) : 30;
+    const now = new Date().toISOString();
+    const newExpiry = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+    const nextStatus = existing.status === 'EXPIRED' ? 'PUBLISHED' : existing.status;
+
+    await doc.ref.update({ status: nextStatus, expiresAt: newExpiry, lastBumpedAt: now, updatedAt: now });
+    res.json({ message: `Advertisement renewed for ${days} days`, vehicle: { ...existing, id, status: nextStatus, expiresAt: newExpiry } });
+  } catch {
     res.status(500).json({ error: 'Failed to renew advertisement' });
   }
 };
@@ -774,24 +797,20 @@ exports.renewVehicle = async (req, res) => {
 exports.bumpVehicle = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const existing = await prisma.vehicle.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ error: 'Advertisement not found' });
-    if (existing.userId !== req.user.id) {
-      return res.status(403).json({ error: 'Not authorized' });
-    }
-    if (existing.bumpUpsRemaining <= 0) {
+    const doc = await db.collection('vehicles').doc(String(id)).get();
+    if (!doc.exists) return res.status(404).json({ error: 'Advertisement not found' });
+    const existing = serializeDoc(doc);
+
+    if (existing.userId !== req.user.id) return res.status(403).json({ error: 'Not authorized' });
+    if (Number(existing.bumpUpsRemaining || 0) <= 0) {
       return res.status(400).json({ error: 'No bump-ups remaining on this advertisement' });
     }
 
-    const updated = await prisma.vehicle.update({
-      where: { id },
-      data: {
-        bumpUpsRemaining: { decrement: 1 },
-        lastBumpedAt: new Date(),
-      },
-    });
-    res.json({ message: 'Advertisement bumped to top!', vehicle: updated });
-  } catch (error) {
+    const now = new Date().toISOString();
+    const remaining = Number(existing.bumpUpsRemaining) - 1;
+    await doc.ref.update({ bumpUpsRemaining: remaining, lastBumpedAt: now, updatedAt: now });
+    res.json({ message: 'Advertisement bumped to top!', vehicle: { ...existing, id, bumpUpsRemaining: remaining } });
+  } catch {
     res.status(500).json({ error: 'Failed to bump advertisement' });
   }
 };

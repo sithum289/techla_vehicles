@@ -54,11 +54,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install Backend Dependencies & Generate Prisma Client
+      - name: Install Backend Dependencies
         working-directory: backend
-        run: |
-          npm install
-          npx prisma generate --config prisma7.config.ts
+        run: npm install
 
       - name: Pause for cPanel FTP Socket Reset
         run: sleep 10

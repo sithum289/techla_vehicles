@@ -5,7 +5,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const zlib = require('zlib');
-const prisma = require('./db');
+const { db } = require('./firebase');
+const { serializeSnap } = require('./utils/firestoreHelpers');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -136,23 +137,27 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/reports', reportRoutes);
 
-// Dynamic XML Sitemap for SEO
+// Dynamic XML Sitemap for SEO (powered by Firebase Firestore)
 app.get('/sitemap.xml', async (req, res) => {
   try {
     const base = 'https://techlavehicles.techla.lk';
-    const [categories, vehicles, dealers] = await Promise.all([
-      prisma.vehicleCategory.findMany({ where: { isActive: true }, select: { slug: true, updatedAt: true } }),
-      prisma.vehicle.findMany({ where: { status: 'PUBLISHED' }, select: { id: true, slug: true, updatedAt: true }, take: 5000 }),
-      prisma.dealer.findMany({ where: { status: 'APPROVED' }, select: { slug: true, updatedAt: true }, take: 1000 }),
+    const [catSnap, vehSnap, dealSnap] = await Promise.all([
+      db.collection('categories').where('isActive', '==', true).get(),
+      db.collection('vehicles').where('status', '==', 'PUBLISHED').get(),
+      db.collection('dealers').where('status', '==', 'APPROVED').get(),
     ]);
+
+    const categories = serializeSnap(catSnap);
+    const vehicles = serializeSnap(vehSnap).slice(0, 5000);
+    const dealers = serializeSnap(dealSnap).slice(0, 1000);
 
     const urls = [
       `<url><loc>${base}/</loc><priority>1.0</priority></url>`,
       `<url><loc>${base}/vehicles</loc><priority>0.9</priority></url>`,
       `<url><loc>${base}/dealers</loc><priority>0.8</priority></url>`,
       ...categories.map((c) => `<url><loc>${base}/category/${c.slug}</loc><priority>0.8</priority></url>`),
-      ...vehicles.map((v) => `<url><loc>${base}/vehicles/${v.slug}/${v.id}</loc><lastmod>${v.updatedAt.toISOString()}</lastmod><priority>0.7</priority></url>`),
-      ...dealers.map((d) => `<url><loc>${base}/dealers/${d.slug}</loc><lastmod>${d.updatedAt.toISOString()}</lastmod><priority>0.6</priority></url>`),
+      ...vehicles.map((v) => `<url><loc>${base}/vehicles/${v.slug}/${v.id}</loc><lastmod>${v.updatedAt || new Date().toISOString()}</lastmod><priority>0.7</priority></url>`),
+      ...dealers.map((d) => `<url><loc>${base}/dealers/${d.slug}</loc><lastmod>${d.updatedAt || new Date().toISOString()}</lastmod><priority>0.6</priority></url>`),
     ];
 
     res.set('Content-Type', 'application/xml');
@@ -166,8 +171,9 @@ app.get('/sitemap.xml', async (req, res) => {
 app.get('/', (req, res) => {
   res.json({
     service: 'Techla Vehicles API',
+    database: 'Firebase Firestore',
     status: 'running',
-    version: '1.0.0',
+    version: '2.0.0',
   });
 });
 
@@ -181,5 +187,5 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Techla Vehicles API running on port ${PORT}`);
+  console.log(`Techla Vehicles API (Firebase Firestore) running on port ${PORT}`);
 });

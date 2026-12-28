@@ -1,7 +1,9 @@
-const prisma = require('../db');
+const { db } = require('../firebase');
+const { newId } = require('./firestoreHelpers');
 
 async function recordAuditLog({ req, action, entityType, entityId, details }) {
   try {
+    const id = newId();
     const actorId = req?.user?.id || null;
     const actorEmail = req?.user?.email || null;
     const ipAddress =
@@ -9,16 +11,16 @@ async function recordAuditLog({ req, action, entityType, entityId, details }) {
       req?.ip ||
       null;
 
-    await prisma.auditLog.create({
-      data: {
-        actorId,
-        actorEmail,
-        action,
-        entityType,
-        entityId: entityId != null ? String(entityId) : null,
-        details: details || undefined,
-        ipAddress,
-      },
+    await db.collection('auditLogs').doc(id).set({
+      id,
+      actorId,
+      actorEmail,
+      action,
+      entityType,
+      entityId: entityId != null ? String(entityId) : null,
+      details: details || null,
+      ipAddress,
+      createdAt: new Date().toISOString(),
     });
   } catch (err) {
     console.error('[AuditLog] Failed to record:', err.message);

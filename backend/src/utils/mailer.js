@@ -1,10 +1,11 @@
 const nodemailer = require('nodemailer');
-const prisma = require('../db');
+const { db } = require('../firebase');
 
 async function getSmtpConfig() {
   let dbSettings = null;
   try {
-    dbSettings = await prisma.websiteSetting.findUnique({ where: { id: 'global_settings' } });
+    const doc = await db.collection('websiteSettings').doc('global_settings').get();
+    if (doc.exists) dbSettings = doc.data();
   } catch {
     // Ignore if DB not initialized
   }

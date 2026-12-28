@@ -1,24 +1,39 @@
-const prisma = require('../db');
+const { db } = require('../firebase');
+const { newId, serializeDoc, serializeSnap, getCollectionMap } = require('../utils/firestoreHelpers');
 
 // ==================== FAVOURITES ====================
 exports.getFavourites = async (req, res) => {
   try {
-    const items = await prisma.favourite.findMany({
-      where: { userId: req.user.id },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        vehicle: {
-          include: {
-            category: { select: { id: true, name: true, slug: true } },
-            brand: { select: { id: true, name: true, slug: true } },
-            model: { select: { id: true, name: true, slug: true } },
-            dealer: { select: { id: true, businessName: true, slug: true, isVerified: true } },
-            images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1 },
+    const [fSnap, catMap, brandMap, modelMap, dealerMap] = await Promise.all([
+      db.collection('favourites').where('userId', '==', req.user.id).get(),
+      getCollectionMap('categories'),
+      getCollectionMap('brands'),
+      getCollectionMap('models'),
+      getCollectionMap('dealers'),
+    ]);
+
+    const favs = serializeSnap(fSnap).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const results = await Promise.all(
+      favs.map(async (f) => {
+        const vDoc = await db.collection('vehicles').doc(String(f.vehicleId)).get();
+        if (!vDoc.exists) return null;
+        const v = serializeDoc(vDoc);
+        return {
+          favouriteId: f.id,
+          savedAt: f.createdAt,
+          vehicle: {
+            ...v,
+            id: Number(v.id),
+            category: catMap.get(v.categoryId) || null,
+            brand: brandMap.get(v.brandId) || null,
+            model: v.modelId ? modelMap.get(v.modelId) || null : null,
+            dealer: v.dealerId ? dealerMap.get(v.dealerId) || null : null,
+            images: v.primaryImage ? [{ id: 'primary', url: v.primaryImage, isPrimary: true }] : [],
           },
-        },
-      },
-    });
-    res.json(items.map((f) => ({ favouriteId: f.id, savedAt: f.createdAt, vehicle: f.vehicle })));
+        };
+      })
+    );
+    res.json(results.filter(Boolean));
   } catch (error) {
     console.error('[Favourites] getFavourites error:', error);
     res.status(500).json({ error: 'Failed to load favourites' });
@@ -30,17 +45,18 @@ exports.toggleFavourite = async (req, res) => {
     const vehicleId = Number(req.params.vehicleId);
     if (!Number.isInteger(vehicleId)) return res.status(400).json({ error: 'Invalid vehicle ID' });
 
-    const existing = await prisma.favourite.findUnique({
-      where: { userId_vehicleId: { userId: req.user.id, vehicleId } },
-    });
-
-    if (existing) {
-      await prisma.favourite.delete({ where: { id: existing.id } });
+    const snap = await db.collection('favourites').where('userId', '==', req.user.id).where('vehicleId', '==', vehicleId).limit(1).get();
+    if (!snap.empty) {
+      await snap.docs[0].ref.delete();
       return res.json({ favourited: false, message: 'Removed from favourites' });
     }
 
-    await prisma.favourite.create({
-      data: { userId: req.user.id, vehicleId },
+    const id = newId();
+    await db.collection('favourites').doc(id).set({
+      id,
+      userId: req.user.id,
+      vehicleId,
+      createdAt: new Date().toISOString(),
     });
     res.status(201).json({ favourited: true, message: 'Added to favourites' });
   } catch (error) {
@@ -52,9 +68,10 @@ exports.toggleFavourite = async (req, res) => {
 exports.removeFavourite = async (req, res) => {
   try {
     const vehicleId = Number(req.params.vehicleId);
-    await prisma.favourite.deleteMany({
-      where: { userId: req.user.id, vehicleId },
-    });
+    const snap = await db.collection('favourites').where('userId', '==', req.user.id).where('vehicleId', '==', vehicleId).get();
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
     res.json({ favourited: false, message: 'Removed from favourites' });
   } catch {
     res.status(500).json({ error: 'Failed to remove favourite' });
@@ -64,11 +81,10 @@ exports.removeFavourite = async (req, res) => {
 // ==================== NOTIFICATIONS ====================
 exports.getNotifications = async (req, res) => {
   try {
-    const items = await prisma.notification.findMany({
-      where: { userId: req.user.id },
-      orderBy: { createdAt: 'desc' },
-      take: 40,
-    });
+    const snap = await db.collection('notifications').where('userId', '==', req.user.id).get();
+    const items = serializeSnap(snap)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 40);
     res.json(items);
   } catch {
     res.status(500).json({ error: 'Failed to load notifications' });
@@ -77,10 +93,10 @@ exports.getNotifications = async (req, res) => {
 
 exports.markNotificationRead = async (req, res) => {
   try {
-    await prisma.notification.updateMany({
-      where: { id: req.params.id, userId: req.user.id },
-      data: { isRead: true },
-    });
+    const doc = await db.collection('notifications').doc(req.params.id).get();
+    if (doc.exists && doc.data().userId === req.user.id) {
+      await doc.ref.update({ isRead: true });
+    }
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'Failed to update notification' });
@@ -89,10 +105,10 @@ exports.markNotificationRead = async (req, res) => {
 
 exports.markAllRead = async (req, res) => {
   try {
-    await prisma.notification.updateMany({
-      where: { userId: req.user.id, isRead: false },
-      data: { isRead: true },
-    });
+    const snap = await db.collection('notifications').where('userId', '==', req.user.id).where('isRead', '==', false).get();
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.update(d.ref, { isRead: true }));
+    await batch.commit();
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'Failed to mark notifications read' });
@@ -107,19 +123,26 @@ exports.createReport = async (req, res) => {
       return res.status(400).json({ error: 'Please specify a reason for your report' });
     }
 
-    const report = await prisma.reportedAdvertisement.create({
-      data: {
-        vehicleId: vehicleId ? Number(vehicleId) : null,
-        reporterId: req.user?.id || null,
-        reporterName: reporterName || req.user?.name || 'Guest',
-        reporterEmail: reporterEmail || req.user?.email || null,
-        type: type === 'COMPLAINT' ? 'COMPLAINT' : 'REPORT',
-        reason: String(reason).trim(),
-        details: details ? String(details).trim() : null,
-        status: 'OPEN',
-      },
-    });
+    const now = new Date().toISOString();
+    const id = newId();
+    const report = {
+      id,
+      vehicleId: vehicleId ? Number(vehicleId) : null,
+      reporterId: req.user?.id || null,
+      reporterName: reporterName || req.user?.name || 'Guest',
+      reporterEmail: reporterEmail || req.user?.email || null,
+      type: type === 'COMPLAINT' ? 'COMPLAINT' : 'REPORT',
+      reason: String(reason).trim(),
+      details: details ? String(details).trim() : null,
+      status: 'OPEN',
+      adminNotes: null,
+      resolvedById: null,
+      resolvedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
 
+    await db.collection('reports').doc(id).set(report);
     res.status(201).json({
       message: 'Thank you. Your report has been submitted to our moderation team.',
       report,

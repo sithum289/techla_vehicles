@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
-const prisma = require('../db');
+const { db } = require('../firebase');
+const { serializeDoc, serializeSnap } = require('../utils/firestoreHelpers');
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'techla_vehicles_fallback_dev_secret';
 const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'];
@@ -17,6 +18,47 @@ function signToken(user) {
   );
 }
 
+async function hydrateAuthUser(userId) {
+  const userDoc = await db.collection('users').doc(String(userId)).get();
+  if (!userDoc.exists) return null;
+  const user = serializeDoc(userDoc);
+
+  const [dealerSnap, adminUserSnap] = await Promise.all([
+    db.collection('dealers').where('userId', '==', user.id).limit(1).get(),
+    db.collection('adminUsers').where('userId', '==', user.id).limit(1).get(),
+  ]);
+
+  const dealer = dealerSnap.empty ? null : serializeDoc(dealerSnap.docs[0]);
+  let adminUser = null;
+
+  if (!adminUserSnap.empty) {
+    const au = serializeDoc(adminUserSnap.docs[0]);
+    const [roleDoc, permsSnap] = await Promise.all([
+      db.collection('adminRoles').doc(au.roleId).get(),
+      db.collection('adminPermissions').where('roleId', '==', au.roleId).get(),
+    ]);
+    const role = roleDoc.exists ? serializeDoc(roleDoc) : null;
+    adminUser = {
+      ...au,
+      role: role ? { ...role, permissions: serializeSnap(permsSnap) } : null,
+    };
+  }
+
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    isActive: user.isActive !== false,
+    isBanned: Boolean(user.isBanned),
+    isEmailVerified: Boolean(user.isEmailVerified),
+    dealer: dealer
+      ? { id: dealer.id, status: dealer.status, isVerified: Boolean(dealer.isVerified), businessName: dealer.businessName, slug: dealer.slug }
+      : null,
+    adminUser,
+  };
+}
+
 const verifyToken = async (req, res, next) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -26,32 +68,7 @@ const verifyToken = async (req, res, next) => {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const dbUser = await prisma.user.findUnique({
-      where: { id: decoded.id },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        isActive: true,
-        isBanned: true,
-        isEmailVerified: true,
-        dealer: { select: { id: true, status: true, isVerified: true, businessName: true, slug: true } },
-        adminUser: {
-          select: {
-            id: true,
-            isActive: true,
-            role: {
-              select: {
-                id: true,
-                name: true,
-                permissions: true,
-              },
-            },
-          },
-        },
-      },
-    });
+    const dbUser = await hydrateAuthUser(decoded.id);
 
     if (!dbUser) {
       return res.status(401).json({ error: 'Account not found' });
@@ -73,12 +90,12 @@ const optionalAuth = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     try {
       const decoded = jwt.verify(token, JWT_SECRET);
-      const dbUser = await prisma.user.findUnique({
-        where: { id: decoded.id },
-        select: { id: true, email: true, name: true, role: true, isActive: true, isBanned: true },
-      });
-      if (dbUser && dbUser.isActive && !dbUser.isBanned) {
-        req.user = dbUser;
+      const userDoc = await db.collection('users').doc(String(decoded.id)).get();
+      if (userDoc.exists) {
+        const u = serializeDoc(userDoc);
+        if (u.isActive !== false && !u.isBanned) {
+          req.user = { id: u.id, email: u.email, name: u.name, role: u.role };
+        }
       }
     } catch {
       // Ignore invalid token for guest requests
@@ -90,7 +107,7 @@ const optionalAuth = async (req, res, next) => {
 const requireAdminPanel = (req, res, next) => {
   verifyToken(req, res, () => {
     if (req.user && ADMIN_ROLES.includes(req.user.role)) {
-      if (req.user.adminUser && !req.user.adminUser.isActive) {
+      if (req.user.adminUser && req.user.adminUser.isActive === false) {
         return res.status(403).json({ error: 'Admin account is deactivated' });
       }
       return next();
@@ -111,7 +128,6 @@ const requirePermission = (moduleName, action = 'canView') => (req, res, next) =
       return next();
     }
 
-    // Fallback defaults if AdminUser row not yet assigned
     if (req.user.role === 'ADMIN' && !['admin_users', 'roles'].includes(moduleName)) {
       return next();
     }
