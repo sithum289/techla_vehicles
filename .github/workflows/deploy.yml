@@ -35,7 +35,7 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           port: 21
           protocol: ftp
-          timeout: 120000
+          timeout: 300000
           local-dir: frontend/dist/
           server-dir: ./
           dangerous-clean-slate: false
