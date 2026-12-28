@@ -69,6 +69,7 @@ export default function AdminDashboardPage() {
   const [newBrand, setNewBrand] = useState({ name: '', isPopular: false });
   const [newModel, setNewModel] = useState({ brandId: '', name: '' });
   const [newAdmin, setNewAdmin] = useState({ email: '', name: '', password: '', roleId: '', department: '' });
+  const [slipPreview, setSlipPreview] = useState(null);
 
   useEffect(() => {
     setPageMeta({ title: 'Admin Dashboard', description: 'Techla Vehicles Administrator Control Panel' });
@@ -593,6 +594,15 @@ export default function AdminDashboardPage() {
                           <div className="font-semibold">{p.vehicle?.title}</div>
                           <div className="text-slate-500">{p.user?.email}</div>
                           {p.bankReference && <div className="text-techla-600">Bank Ref: {p.bankReference}</div>}
+                          {p.bankSlipUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setSlipPreview(p.bankSlipUrl)}
+                              className="mt-1 text-[11px] font-bold text-amber-600 hover:underline"
+                            >
+                              View Bank Slip
+                            </button>
+                          )}
                         </td>
                         <td className="p-3">{p.package?.name}</td>
                         <td className="p-3 font-tech font-bold">{formatLkr(p.amountLkr)}</td>
@@ -831,6 +841,22 @@ export default function AdminDashboardPage() {
           )}
         </div>
       </div>
+      {slipPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setSlipPreview(null)}
+        >
+          <div className="bg-white dark:bg-cardNavy p-4 rounded-2xl max-w-lg w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading font-bold text-sm">Bank Transfer Slip</h3>
+              <button type="button" onClick={() => setSlipPreview(null)} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img src={slipPreview} alt="Bank transfer slip" className="w-full max-h-[70vh] object-contain rounded-xl bg-slate-100" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

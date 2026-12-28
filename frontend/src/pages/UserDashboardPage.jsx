@@ -13,11 +13,17 @@ import {
   CheckCircle2,
   RefreshCw,
   ArrowUpCircle,
+  Rocket,
+  Phone,
+  MessageCircle,
+  Zap,
+  Star,
 } from 'lucide-react';
 import { apiFetch } from '../constants/api';
 import { useAuth } from '../context/AuthContext';
 import { formatLkr, getVehiclePath, setPageMeta, SRI_LANKA_DISTRICTS } from '../utils/formatters';
 import VehicleCard from '../components/VehicleCard';
+import BoostAdModal from '../components/BoostAdModal';
 
 const STATUS_BADGE = {
   PUBLISHED: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
@@ -39,6 +45,7 @@ export default function UserDashboardPage() {
   const [notifications, setNotifications] = useState([]);
   const [profileForm, setProfileForm] = useState({ name: '', phone: '', whatsapp: '', nicNumber: '', district: 'Colombo', city: '', address: '' });
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+  const [boostVehicle, setBoostVehicle] = useState(null);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
@@ -213,10 +220,28 @@ export default function UserDashboardPage() {
                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${STATUS_BADGE[v.status] || ''}`}>
                         {v.status.replace('_', ' ')}
                       </span>
+                      {v.isTopAd && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-bold uppercase">
+                          <Zap className="w-3 h-3" /> Top Ad
+                        </span>
+                      )}
+                      {v.isFeatured && !v.isTopAd && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-techla-600 text-white text-[10px] font-bold uppercase">
+                          <Star className="w-3 h-3" /> Featured
+                        </span>
+                      )}
                     </div>
                     <div className="text-sm font-tech font-bold text-techla-600 mt-0.5">{formatLkr(v.price)}</div>
-                    <div className="text-xs text-slate-500 flex items-center gap-3 mt-1">
-                      <span className="inline-flex items-center gap-1"><Eye className="w-3.5 h-3.5" /> {v.viewsCount} views</span>
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3 mt-1">
+                      <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
+                        <Eye className="w-3.5 h-3.5 text-techla-500" /> {v.viewsCount || 0} views
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
+                        <Phone className="w-3.5 h-3.5 text-emerald-500" /> {v.phoneClicks || 0} calls
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600" /> {v.whatsappClicks || 0} WhatsApp
+                      </span>
                       <span>{v.district}</span>
                       <span>Package: {v.package?.name || 'Free'}</span>
                     </div>
@@ -227,6 +252,15 @@ export default function UserDashboardPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {v.status !== 'SOLD' && !v.isTopAd && (
+                    <button
+                      type="button"
+                      onClick={() => setBoostVehicle(v)}
+                      className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm"
+                    >
+                      <Rocket className="w-3.5 h-3.5" /> Boost Ad
+                    </button>
+                  )}
                   <Link to={`/edit-ad/${v.id}`} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-borderNavy text-xs font-semibold inline-flex items-center gap-1">
                     <Edit3 className="w-3.5 h-3.5" /> Edit
                   </Link>
@@ -385,6 +419,16 @@ export default function UserDashboardPage() {
             <button type="submit" className="px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-techla-600 text-white font-bold text-sm">Update Password</button>
           </form>
         </div>
+      )}
+      {boostVehicle && (
+        <BoostAdModal
+          vehicle={boostVehicle}
+          onClose={() => setBoostVehicle(null)}
+          onSuccess={() => {
+            showToast('Boost payment submitted! Track status under Payment History.');
+            loadData();
+          }}
+        />
       )}
     </div>
   );
